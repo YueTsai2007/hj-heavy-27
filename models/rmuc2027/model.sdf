@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <model name="rmuc2027_arena">
+    <static>true</static>
+    <!-- The CAD source already uses meters and Z-up. Its open centerline is at Z = -1.641344 m. -->
+    <pose>0 0 1.641344 0 0 0</pose>
+    <link name="arena">
+      <visual name="field_visual">
+        <geometry>
+          <mesh>
+            <uri>model://heavy_v4_sim/models/rmuc2027/meshes/RMUC2027_V1.0.0.glb</uri>
+          </mesh>
+        </geometry>
+        <cast_shadows>false</cast_shadows>
+      </visual>
+      <collision name="field_collision">
+        <geometry>
+          <mesh>
+            <uri>model://heavy_v4_sim/models/rmuc2027/meshes/arena_collision.stl</uri>
+          </mesh>
+        </geometry>
+        <surface>
+          <friction><ode><mu>1.1</mu><mu2>1.1</mu2></ode></friction>
+        </surface>
+      </collision>
+    </link>
+  </model>
+</sdf>

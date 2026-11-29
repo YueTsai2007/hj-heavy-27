@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Convert a chassis velocity into four steering-position and wheel-speed commands."""
+
+from dataclasses import dataclass
+from math import atan2, cos, hypot, isfinite, pi, remainder
+
+from geometry_msgs.msg import TwistStamped
+import rclpy
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import JointState
+from std_msgs.msg import Float64MultiArray
+
+CORNERS = ("fl", "fr", "rl", "rr")
+
+
+@dataclass(frozen=True)
+class Module:
+    x: float
+    y: float
+    heading: float
+    radius: float
+
+    def targets(self, vx, vy, yaw_rate, angle, hold_angle):
+        """Return unwrapped steering position and signed wheel angular speed."""
+        x_speed = vx - yaw_rate * self.y
+        y_speed = vy + yaw_rate * self.x
+        speed = hypot(x_speed, y_speed)
+        if speed < 1e-5:
+            return hold_angle, 0.0
+
+        delta = remainder(atan2(y_speed, x_speed) - self.heading - angle, 2 * pi)
+        if delta > pi / 2:
+            delta -= pi
+            speed = -speed
+        elif delta < -pi / 2:
+            delta += pi
+            speed = -speed
+
+        # Remove lateral drive effort while each module is turning into line.
+        return angle + delta, speed * cos(delta) / self.radius
+
+
+class SwerveDrive(Node):
+    def __init__(self):
+        super().__init__("swerve_drive")
+        self.modules = []
+        for corner in CORNERS:
+            geometry = self.declare_parameter(corner, [0.0, 0.0, 0.0, 0.0]).value
+            if len(geometry) != 4 or not all(map(isfinite, geometry)) or geometry[3] <= 0:
+                raise ValueError(f"Missing or invalid module geometry for {corner}")
+            self.modules.append(Module(*geometry))
+
+        self.timeout = self.declare_parameter("command_timeout", 0.5).value
+        self.max_wheel_speed = self.declare_parameter("max_wheel_speed", 12.0).value
+        if not isfinite(self.timeout) or self.timeout <= 0:
+            raise ValueError("command_timeout must be positive")
+        if not isfinite(self.max_wheel_speed) or self.max_wheel_speed <= 0:
+            raise ValueError("max_wheel_speed must be positive")
+
+        self.angles = {}
+        self.hold_angles = None
+        self.command = (0.0, 0.0, 0.0)
+        self.last_command = None
+        self.steer = self.create_publisher(Float64MultiArray, "steer_controller/commands", 10)
+        self.wheels = self.create_publisher(Float64MultiArray, "wheel_controller/commands", 10)
+        self.create_subscription(TwistStamped, "cmd_vel", self.on_command, 10)
+        self.create_subscription(JointState, "joint_states", self.on_joint_state, qos_profile_sensor_data)
+        self.create_timer(0.02, self.update)
+
+    def on_command(self, msg):
+        command = (msg.twist.linear.x, msg.twist.linear.y, msg.twist.angular.z)
+        if all(map(isfinite, command)):
+            self.command = command
+            self.last_command = self.get_clock().now()
+
+    def on_joint_state(self, msg):
+        for name, angle in zip(msg.name, msg.position):
+            if name.endswith("_steer_joint") and isfinite(angle):
+                self.angles[name] = angle
+
+    def update(self):
+        names = [f"{corner}_steer_joint" for corner in CORNERS]
+        if any(name not in self.angles for name in names):
+            return
+        angles = [self.angles[name] for name in names]
+        if self.hold_angles is None:
+            self.hold_angles = angles
+
+        age = -1.0
+        if self.last_command is not None:
+            age = (self.get_clock().now() - self.last_command).nanoseconds * 1e-9
+        command = self.command if 0 <= age <= self.timeout else (0.0, 0.0, 0.0)
+        targets = [
+            module.targets(*command, angle, hold)
+            for module, angle, hold in zip(self.modules, angles, self.hold_angles)
+        ]
+        steering, speed = zip(*targets)
+        maximum = max(map(abs, speed))
+        scale = self.max_wheel_speed / maximum if maximum > self.max_wheel_speed else 1.0
+        self.hold_angles = list(steering)
+        self.steer.publish(Float64MultiArray(data=self.hold_angles))
+        self.wheels.publish(Float64MultiArray(data=[value * scale for value in speed]))
+
+
+def main():
+    rclpy.init()
+    try:
+        node = SwerveDrive()
+        try:
+            rclpy.spin(node)
+        finally:
+            node.destroy_node()
+    except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
+        pass
+    finally:
+        rclpy.try_shutdown()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,48 @@
+controller_manager:
+  ros__parameters:
+    update_rate: 100
+    use_sim_time: true
+
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+    steer_controller:
+      type: forward_command_controller/ForwardCommandController
+    wheel_controller:
+      type: forward_command_controller/ForwardCommandController
+    arm_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
+    gripper_controller:
+      type: parallel_gripper_action_controller/GripperActionController
+
+steer_controller:
+  ros__parameters:
+    joints: [fl_steer_joint, fr_steer_joint, rl_steer_joint, rr_steer_joint]
+    interface_name: position
+
+wheel_controller:
+  ros__parameters:
+    joints: [fl_wheel_joint, fr_wheel_joint, rl_wheel_joint, rr_wheel_joint]
+    interface_name: velocity
+
+arm_controller:
+  ros__parameters:
+    joints: [j1, j2, j3, j4, j5, j6]
+    command_interfaces: [position]
+    state_interfaces: [position, velocity]
+    constraints:
+      stopped_velocity_tolerance: 0.08
+      goal_time: 1.5
+      j1: {trajectory: 0.20, goal: 0.04}
+      j2: {trajectory: 0.20, goal: 0.04}
+      j3: {trajectory: 0.20, goal: 0.04}
+      j4: {trajectory: 0.20, goal: 0.04}
+      j5: {trajectory: 0.20, goal: 0.04}
+      j6: {trajectory: 0.20, goal: 0.04}
+
+gripper_controller:
+  ros__parameters:
+    joint: left_finger_joint
+    goal_tolerance: 0.012
+    allow_stalling: true
+    stall_velocity_threshold: 0.008
+    stall_timeout: 0.8

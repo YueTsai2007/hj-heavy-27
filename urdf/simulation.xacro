@@ -1,0 +1,61 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:macro name="sim_joint" params="name interface speed_limit:=0">
+    <joint name="${name}">
+      <xacro:if value="${interface != ''}">
+        <command_interface name="${interface}">
+          <xacro:if value="${interface == 'velocity'}">
+            <param name="min">${-speed_limit}</param>
+            <param name="max">${speed_limit}</param>
+          </xacro:if>
+        </command_interface>
+      </xacro:if>
+      <state_interface name="position"><param name="initial_value">0.0</param></state_interface>
+      <state_interface name="velocity"/>
+    </joint>
+  </xacro:macro>
+
+  <ros2_control name="HeavyV4GazeboSystem" type="system">
+    <hardware><plugin>gz_ros2_control/GazeboSimSystem</plugin></hardware>
+    <xacro:sim_joint name="fl_steer_joint" interface="position"/>
+    <xacro:sim_joint name="fr_steer_joint" interface="position"/>
+    <xacro:sim_joint name="rl_steer_joint" interface="position"/>
+    <xacro:sim_joint name="rr_steer_joint" interface="position"/>
+    <xacro:sim_joint name="fl_wheel_joint" interface="velocity" speed_limit="12"/>
+    <xacro:sim_joint name="fr_wheel_joint" interface="velocity" speed_limit="12"/>
+    <xacro:sim_joint name="rl_wheel_joint" interface="velocity" speed_limit="12"/>
+    <xacro:sim_joint name="rr_wheel_joint" interface="velocity" speed_limit="12"/>
+    <xacro:sim_joint name="j1" interface="position"/>
+    <xacro:sim_joint name="j2" interface="position"/>
+    <xacro:sim_joint name="j3" interface="position"/>
+    <xacro:sim_joint name="j4" interface="position"/>
+    <xacro:sim_joint name="j5" interface="position"/>
+    <xacro:sim_joint name="j6" interface="position"/>
+    <xacro:sim_joint name="left_finger_joint" interface="position"/>
+    <xacro:sim_joint name="right_finger_joint" interface=""/>
+  </ros2_control>
+
+  <gazebo>
+    <plugin filename="libgz_ros2_control-system.so" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+      <parameters>$(arg controllers_file)</parameters>
+      <position_proportional_gain>0.1</position_proportional_gain>
+      <hold_joints>true</hold_joints>
+    </plugin>
+  </gazebo>
+
+  <xacro:macro name="contact" params="link friction">
+    <gazebo reference="${link}">
+      <mu1>${friction}</mu1>
+      <mu2>${friction}</mu2>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:contact link="fl_wheel_link" friction="1.1"/>
+  <xacro:contact link="fr_wheel_link" friction="1.1"/>
+  <xacro:contact link="rl_wheel_link" friction="1.1"/>
+  <xacro:contact link="rr_wheel_link" friction="1.1"/>
+  <xacro:contact link="left_finger_link" friction="1.5"/>
+  <xacro:contact link="right_finger_link" friction="1.5"/>
+  <gazebo reference="left_finger_link"><selfCollide>true</selfCollide></gazebo>
+  <gazebo reference="right_finger_link"><selfCollide>true</selfCollide></gazebo>
+</robot>

@@ -1,0 +1,62 @@
+<?xml version="1.0"?>
+<robot name="heavy_v4" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="simulation" default="false"/>
+  <xacro:arg name="controllers_file" default=""/>
+  <xacro:arg name="mesh_root" default="package://heavy_v4_sim/meshes"/>
+
+  <material name="chassis"><color rgba="0.20 0.25 0.29 1"/></material>
+  <material name="module"><color rgba="0.35 0.40 0.44 1"/></material>
+  <material name="tire"><color rgba="0.07 0.08 0.09 1"/></material>
+  <material name="arm"><color rgba="0.24 0.39 0.46 1"/></material>
+  <material name="finger"><color rgba="0.15 0.18 0.20 1"/></material>
+
+  <xacro:macro name="heavy_link" params="name material mass com ixx iyy izz **collisions">
+    <link name="${name}">
+      <inertial>
+        <origin xyz="${com}" rpy="0 0 0"/>
+        <mass value="${mass}"/>
+        <inertia ixx="${ixx}" ixy="0" ixz="0" iyy="${iyy}" iyz="0" izz="${izz}"/>
+      </inertial>
+      <visual>
+        <geometry><mesh filename="$(arg mesh_root)/${name}.stl"/></geometry>
+        <material name="${material}"/>
+      </visual>
+      <xacro:insert_block name="collisions"/>
+    </link>
+  </xacro:macro>
+
+  <xacro:macro name="box_collision" params="name xyz size rpy:='0 0 0'">
+    <collision name="${name}">
+      <origin xyz="${xyz}" rpy="${rpy}"/>
+      <geometry><box size="${size}"/></geometry>
+    </collision>
+  </xacro:macro>
+
+  <xacro:macro name="cylinder_collision" params="name xyz rpy radius length">
+    <collision name="${name}">
+      <origin xyz="${xyz}" rpy="${rpy}"/>
+      <geometry><cylinder radius="${radius}" length="${length}"/></geometry>
+    </collision>
+  </xacro:macro>
+
+  <xacro:macro name="cad_joint" params="name parent child xyz axis effort velocity lower:=0 upper:=0 damping:=0.1 type:=revolute">
+    <joint name="${name}" type="${type}">
+      <parent link="${parent}"/>
+      <child link="${child}"/>
+      <origin xyz="${xyz}" rpy="0 0 0"/>
+      <axis xyz="${axis}"/>
+      <xacro:if value="${type == 'continuous'}">
+        <limit effort="${effort}" velocity="${velocity}"/>
+      </xacro:if>
+      <xacro:unless value="${type == 'continuous'}">
+        <limit lower="${lower}" upper="${upper}" effort="${effort}" velocity="${velocity}"/>
+      </xacro:unless>
+      <dynamics damping="${damping}" friction="0.01"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:include filename="geometry.xacro"/>
+  <xacro:if value="$(arg simulation)">
+    <xacro:include filename="simulation.xacro"/>
+  </xacro:if>
+</robot>

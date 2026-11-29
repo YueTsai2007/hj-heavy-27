@@ -1,0 +1,133 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <!--Positions, axes and visual meshes derived from the AP214 STEP. Masses and limits are simulation estimates.-->
+  <link name="base_footprint" />
+  <joint name="footprint_joint" type="fixed">
+    <parent link="base_footprint" />
+    <child link="base_link" />
+    <origin xyz="0.0 0.0 0.278998" rpy="0.0 0.0 0.0" />
+  </joint>
+  <xacro:heavy_link name="base_link" material="chassis" mass="24.0" com="0 0 0.11" ixx="1.12" iyy="1.06" izz="1.49">
+    <collisions>
+      <xacro:box_collision name="chassis_deck" xyz="0.0 -0.0006625 0.008" size="0.5 0.52 0.105" rpy="0.0 0.0 0.0" />
+      <xacro:box_collision name="upper_mount" xyz="0.0 -0.0006625 0.41" size="0.27 0.47 0.023" rpy="0.0 0.0 0.0" />
+      <xacro:box_collision name="gantry_0_0" xyz="-0.116 0.2203375 0.219" size="0.035 0.035 0.39" rpy="0.0 0.0 0.0" />
+      <xacro:box_collision name="gantry_0_1" xyz="-0.116 -0.2216625 0.219" size="0.035 0.035 0.39" rpy="0.0 0.0 0.0" />
+      <xacro:box_collision name="gantry_1_0" xyz="0.116 0.2203375 0.219" size="0.035 0.035 0.39" rpy="0.0 0.0 0.0" />
+      <xacro:box_collision name="gantry_1_1" xyz="0.116 -0.2216625 0.219" size="0.035 0.035 0.39" rpy="0.0 0.0 0.0" />
+      <xacro:box_collision name="mast_0" xyz="-0.2375 0.1043375 0.505" size="0.017 0.022 0.97" rpy="0.0 0.0 0.0" />
+      <xacro:box_collision name="mast_1" xyz="-0.2375 -0.1056625 0.505" size="0.017 0.022 0.97" rpy="0.0 0.0 0.0" />
+    </collisions>
+  </xacro:heavy_link>
+  <xacro:heavy_link name="fl_steer_link" material="module" mass="1.35" com="-0.046698603 -0.02997372 -0.06628177" ixx="0.008028529" iyy="0.009205695" izz="0.010330712">
+    <collisions>
+      <xacro:box_collision name="steer_housing" xyz="-0.04715049 -0.02997372 -0.070958153" size="0.162180948 0.145223181 0.116579755" />
+    </collisions>
+  </xacro:heavy_link>
+  <xacro:cad_joint name="fl_steer_joint" parent="base_link" child="fl_steer_link" xyz="0.214 0.2309815 -0.09353" axis="0.0 0.0 1.0" effort="18.0" velocity="3.8" damping="0.15" type="continuous" />
+  <xacro:heavy_link name="fl_wheel_link" material="tire" mass="0.75" com="4.52e-07 -0.014674995 4e-08" ixx="0.00116097" iyy="0.0019527" izz="0.00116097">
+    <collisions>
+      <xacro:cylinder_collision name="tread" xyz="0 0 0" rpy="0.0 -1.570796327 -1.570796327" radius="0.0625" length="0.025" />
+    </collisions>
+  </xacro:heavy_link>
+  <xacro:cad_joint name="fl_wheel_joint" parent="fl_steer_link" child="fl_wheel_link" xyz="-0.000922 -5e-05 -0.122968" axis="0.0 1.0 0.0" effort="8.0" velocity="12.0" damping="0.035" type="continuous" />
+  <xacro:heavy_link name="fr_steer_link" material="module" mass="1.35" com="-0.046698603 -0.029973729 -0.06628177" ixx="0.008028529" iyy="0.009205695" izz="0.010330712">
+    <collisions>
+      <xacro:box_collision name="steer_housing" xyz="-0.04715049 -0.029973729 -0.070958153" size="0.162180948 0.145223181 0.116579755" />
+    </collisions>
+  </xacro:heavy_link>
+  <xacro:cad_joint name="fr_steer_joint" parent="base_link" child="fr_steer_link" xyz="0.214 -0.2321565 -0.09353" axis="0.0 0.0 1.0" effort="18.0" velocity="3.8" damping="0.15" type="continuous" />
+  <xacro:heavy_link name="fr_wheel_link" material="tire" mass="0.75" com="4.52e-07 -0.014675005 4e-08" ixx="0.00116097" iyy="0.0019527" izz="0.00116097">
+    <collisions>
+      <xacro:cylinder_collision name="tread" xyz="0 0 0" rpy="0.0 -1.570796327 -1.570796327" radius="0.0625" length="0.025" />
+    </collisions>
+  </xacro:heavy_link>
+  <xacro:cad_joint name="fr_wheel_joint" parent="fr_steer_link" child="fr_wheel_link" xyz="-0.000922 -5e-05 -0.122968" axis="0.0 1.0 0.0" effort="8.0" velocity="12.0" damping="0.035" type="continuous" />
+  <xacro:heavy_link name="rl_steer_link" material="module" mass="1.35" com="-0.046698603 -0.02997372 -0.06628177" ixx="0.008028529" iyy="0.009205695" izz="0.010330712">
+    <collisions>
+      <xacro:box_collision name="steer_housing" xyz="-0.04715049 -0.02997372 -0.070958153" size="0.162180948 0.145223181 0.116579755" />
+    </collisions>
+  </xacro:heavy_link>
+  <xacro:cad_joint name="rl_steer_joint" parent="base_link" child="rl_steer_link" xyz="-0.214 0.2308315 -0.09353" axis="0.0 0.0 1.0" effort="18.0" velocity="3.8" damping="0.15" type="continuous" />
+  <xacro:heavy_link name="rl_wheel_link" material="tire" mass="0.75" com="4.52e-07 -0.014674995 4e-08" ixx="0.00116097" iyy="0.0019527" izz="0.00116097">
+    <collisions>
+      <xacro:cylinder_collision name="tread" xyz="0 0 0" rpy="0.0 -1.570796327 -1.570796327" radius="0.0625" length="0.025" />
+    </collisions>
+  </xacro:heavy_link>
+  <xacro:cad_joint name="rl_wheel_joint" parent="rl_steer_link" child="rl_wheel_link" xyz="-0.000922 -5e-05 -0.122968" axis="0.0 1.0 0.0" effort="8.0" velocity="12.0" damping="0.035" type="continuous" />
+  <xacro:heavy_link name="rr_steer_link" material="module" mass="1.35" com="-0.045310225 -0.035267513 -0.06628177" ixx="0.007530608" iyy="0.009746176" izz="0.010373272">
+    <collisions>
+      <xacro:box_collision name="steer_housing" xyz="-0.045310225 -0.035267513 -0.070958153" size="0.170307627 0.137096137 0.116579755" />
+    </collisions>
+  </xacro:heavy_link>
+  <xacro:cad_joint name="rr_steer_joint" parent="base_link" child="rr_steer_link" xyz="-0.214 -0.2296565 -0.09353" axis="0.0 0.0 1.0" effort="18.0" velocity="3.8" damping="0.15" type="continuous" />
+  <xacro:heavy_link name="rr_wheel_link" material="tire" mass="0.75" com="4.62e-07 -0.012233913 4e-08" ixx="0.001197188" iyy="0.001977955" izz="0.001222443">
+    <collisions>
+      <xacro:cylinder_collision name="tread" xyz="0 0 0" rpy="0.0 -1.570796327 -1.490727154" radius="0.0625" length="0.025" />
+    </collisions>
+  </xacro:heavy_link>
+  <xacro:cad_joint name="rr_wheel_joint" parent="rr_steer_link" child="rr_wheel_link" xyz="-0.000915 -0.000124 -0.122968" axis="-0.079983645 0.996796176 0.0" effort="8.0" velocity="12.0" damping="0.035" type="continuous" />
+  <xacro:heavy_link name="arm_link_1" material="arm" mass="1.18" com="0.03590343 -8.0766e-05 0.063312924" ixx="0.002633013" iyy="0.003900717" izz="0.002482414">
+    <collisions>
+      <xacro:box_collision name="shoulder_column" xyz="0.01749975 -0.000167 0.03325" size="0.09 0.083 0.086615603" rpy="0.005899468 0.666458327 0.0" />
+    </collisions>
+  </xacro:heavy_link>
+  <xacro:cad_joint name="j1" parent="base_link" child="arm_link_1" xyz="0.052 -0.0006625 0.42976" axis="0.0 0.0 1.0" effort="32.0" velocity="1.5" damping="0.15" lower="-1.8" upper="1.8" />
+  <xacro:heavy_link name="arm_link_2" material="arm" mass="1.0" com="-0.068191068 0.00649067 0.113891426" ixx="0.011972091" iyy="0.018069635" izz="0.007180867">
+    <collisions>
+      <xacro:box_collision name="upper_arm" xyz="-0.093586191 0.00797368 0.14381796" size="0.055 0.04 0.251051131" rpy="-0.046436873 -0.576885933 -0.0" />
+    </collisions>
+  </xacro:heavy_link>
+  <xacro:cad_joint name="j2" parent="arm_link_1" child="arm_link_2" xyz="0.0349995 -0.000334 0.0555" axis="0.001999996 0.999998 0.0" effort="55.0" velocity="1.15" damping="0.15" lower="-0.42" upper="0.46" />
+  <xacro:heavy_link name="arm_link_3" material="arm" mass="0.82" com="0.035466364 0.040035083 0.027588411" ixx="0.002035269" iyy="0.002362471" izz="0.002395416">
+    <collisions>
+      <xacro:box_collision name="elbow" xyz="0.049312972 0.054868 0.0086825" size="0.066 0.071 0.12106924" rpy="-0.194584547 1.396513332 0.0" />
+    </collisions>
+  </xacro:heavy_link>
+  <xacro:cad_joint name="j3" parent="arm_link_2" child="arm_link_3" xyz="-0.179973444 0.015334 0.276573" axis="0.001999996 0.999998 0.0" effort="39.0" velocity="1.2" damping="0.15" lower="-0.5" upper="0.52" />
+  <xacro:heavy_link name="arm_link_4" material="arm" mass="1.05" com="0.123699749 0.023944513 0.018894742" ixx="0.001523438" iyy="0.006657509" izz="0.006676789">
+    <collisions>
+      <xacro:box_collision name="forearm" xyz="0.121747731 0.031217 0.021443" size="0.065 0.062 0.227009209" rpy="-0.060101137 1.396243101 0.0" />
+    </collisions>
+  </xacro:heavy_link>
+  <xacro:cad_joint name="j4" parent="arm_link_3" child="arm_link_4" xyz="0.098625944 0.064736 0.017365" axis="0.984751382 -0.001999495 0.173956082" effort="21.0" velocity="1.5" damping="0.15" lower="-0.95" upper="0.95" />
+  <xacro:heavy_link name="arm_link_5" material="arm" mass="0.42" com="2.0516e-05 0.020574163 -0.002194309" ixx="0.000530669" iyy="0.000326558" izz="0.000510084">
+    <collisions>
+      <xacro:box_collision name="wrist" xyz="0.015992769 -2.9e-05 0.002822" size="0.053 0.06 0.057479728" rpy="0.00178573 1.396139491 0.0" />
+    </collisions>
+  </xacro:heavy_link>
+  <xacro:cad_joint name="j5" parent="arm_link_4" child="arm_link_5" xyz="0.228495462 -0.000566 0.040286" axis="0.001999996 0.999998 0.0" effort="16.0" velocity="1.8" damping="0.15" lower="-0.6" upper="0.6" />
+  <xacro:heavy_link name="gripper_body" material="arm" mass="0.45" com="0.050360494 -0.000237711 0.009362734" ixx="0.000550888" iyy="0.000770374" izz="0.000907">
+    <collisions>
+      <xacro:box_collision name="gripper_drive" xyz="0.040367 -0.000112 0.006872" size="0.065 0.058 0.055901699" rpy="0.0 1.390942827 0.0" />
+      <xacro:box_collision name="finger_mount" xyz="0.074867 -0.000112 0.013872" size="0.036 0.038 0.056" rpy="0.0 1.570796327 -1.570796327" />
+    </collisions>
+  </xacro:heavy_link>
+  <xacro:cad_joint name="j6" parent="arm_link_5" child="gripper_body" xyz="0.031985538 -5.8e-05 0.005644" axis="0.984751382 -0.001999495 0.173956082" effort="12.0" velocity="2.0" damping="0.15" lower="-1.25" upper="1.25" />
+  <xacro:heavy_link name="left_finger_link" material="finger" mass="0.055" com="0.029728025 -0.010898287 0.001917796" ixx="1.2353e-05" iyy="3.1459e-05" izz="3.3634e-05">
+    <collisions>
+      <xacro:box_collision name="contact_pad" xyz="0.059879 -0.024732 0.00427" size="0.018 0.005 0.014" rpy="0.246818043 -0.174658495 -0.001982585" />
+    </collisions>
+  </xacro:heavy_link>
+  <xacro:cad_joint name="left_finger_joint" parent="gripper_body" child="left_finger_link" xyz="0.10027 0.02788 0.024872" axis="-0.168989692 -0.243985117 0.95494175" effort="2.8" velocity="0.85" damping="0.09" lower="0.0" upper="0.5" />
+  <xacro:heavy_link name="right_finger_link" material="finger" mass="0.055" com="0.028034309 0.010669845 0.0084187" ixx="1.4157e-05" iyy="3.2531e-05" izz="3.2814e-05">
+    <collisions>
+      <xacro:box_collision name="contact_pad" xyz="0.057843 0.024449 0.016487" size="0.018 0.005 0.014" rpy="0.246818043 -0.174658495 -0.001982585" />
+    </collisions>
+  </xacro:heavy_link>
+  <joint name="right_finger_joint" type="revolute">
+    <parent link="gripper_body" />
+    <child link="right_finger_link" />
+    <origin xyz="0.102599 -0.028365 0.0109" rpy="0 0 0" />
+    <axis xyz="-0.168989692 -0.243985117 0.95494175" />
+    <limit lower="-0.50" upper="0" effort="2.8" velocity="0.85" />
+    <dynamics damping="0.09" friction="0.01" />
+    <mimic joint="left_finger_joint" multiplier="-1" offset="0" />
+  </joint>
+  <link name="tool0" />
+  <joint name="tool_joint" type="fixed">
+    <parent link="gripper_body" />
+    <child link="tool0" />
+    <origin xyz="0.1602955 -0.000384 0.0282645" rpy="1.390794768 -0.242986621 1.612568523" />
+  </joint>
+</robot>
