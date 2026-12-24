@@ -36,7 +36,7 @@ def panel(frame, row, ref, keys, name, color):
     return result
 
 
-def render(arena, logs, name):
+def render(arena, logs, name, modes):
     geo = json.loads((V4/'station_geometry.json').read_text())
     keys = np.array(geo['front_hex_corners_mm']+[geo['rib_junction_mm']], float)
     real = json.loads((V4/'eval/rib_benchmark/labels.json').read_text())
@@ -50,8 +50,10 @@ def render(arena, logs, name):
     else:
         path = V4.parent/('cad' if name == 'empty' else 'fusion')/f'{name}.mp4'
     cap = cv.VideoCapture(str(path))
-    runs = [read(logs/f'{name}-{mode}.dat', len(refs)) for mode in ('m3', 'm4')]
+    runs = [read(logs/f'{name}-{mode}.dat', len(refs)) for mode in modes]
     dest = logs/f'{name}.mp4'
+    if dest.resolve() == path.resolve():
+        dest = logs/f'{name}-compare.mp4'
     with subprocess.Popen(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'bgr24',
                            '-s', '1920x492', '-r', str(cap.get(cv.CAP_PROP_FPS)), '-i', '-',
                            '-c:v', 'libx264', '-threads', '2', '-preset', 'veryfast', '-crf', '18',
@@ -61,8 +63,8 @@ def render(arena, logs, name):
             ok, frame = cap.read()
             if not ok:
                 raise ValueError(f'Truncated video {path}')
-            left = panel(frame, a, ref, keys, 'M3', (40, 190, 255))
-            right = panel(frame, b, ref, keys, 'M4', (120, 255, 70))
+            left = panel(frame, a, ref, keys, modes[0].upper(), (40, 190, 255))
+            right = panel(frame, b, ref, keys, modes[1].upper(), (120, 255, 70))
             enc.stdin.write(np.hstack((left, right)).tobytes())
         if cap.read()[0]:
             raise ValueError(f'Extra frames in {path}')
@@ -79,5 +81,9 @@ def render(arena, logs, name):
 
 if __name__ == '__main__':
     cv.setNumThreads(1)
+    modes = ('m3', 'm4')
+    if '--m5' in sys.argv:
+        modes = ('m4', 'm5')
+        sys.argv.remove('--m5')
     for scene in sys.argv[3:]:
-        render(Path(sys.argv[1]), Path(sys.argv[2]), scene)
+        render(Path(sys.argv[1]), Path(sys.argv[2]), scene, modes)

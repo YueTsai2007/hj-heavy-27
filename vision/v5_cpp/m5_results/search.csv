@@ -1,0 +1,15 @@
+scene,mode,frames,detector_calls,extra,peak,search_ms95
+approach,m4,72,73,1,2,26.513
+approach,m5,72,73,1,2,32.62
+benchmark,m4,108,110,2,3,42.525
+benchmark,m5,108,110,2,3,30.538
+crossing,m4,72,73,1,2,30.713
+crossing,m5,72,73,1,2,37.729
+empty,m4,92,167,75,4,108.516
+empty,m5,92,97,5,4,48.559
+fast,m4,36,37,1,2,34.853
+fast,m5,36,37,1,2,71.054
+glare,m4,72,73,1,2,29.248
+glare,m5,72,73,1,2,29.699
+sample,m4,20,21,1,2,56.054
+sample,m5,20,21,1,2,42.006

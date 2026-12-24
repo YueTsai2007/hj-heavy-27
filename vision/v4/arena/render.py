@@ -91,9 +91,9 @@ class Arena:
                 self.plates.append(cv.GaussianBlur(im[114:321,284:763],(5,5),1.1))
         cap.release()
 
-    def frame(self,scene,i):
+    def frame(self,scene,i,view=None):
         t = i/(N-1)
-        M = camera(scene,t)
+        M = camera(scene,t) if view is None else view
         slots = [list(range(1,7)),[1,3,5],[]][scene]
         gain = [.48+.28*smooth(t),.68, .6+2.5*np.sin(np.pi*t)**4][scene]
         power = self.power.copy()

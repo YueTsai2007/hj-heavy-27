@@ -1,5 +1,7 @@
 # V5 C++ 原生单目回放与 M1–M3 增强
 
+> M5 可用 `--roi /path/roi.onnx --mask-hud --m5` 启用，包含 M4、七点精修与补搜预算控制。详见[九段回放与切入测试](m5_results/README.md)。
+
 > M4 已提供可选的 `--m4` 自适应 EKF 与同帧补搜，详见[实验与复现](m4_results/README.md)。默认仍为原配置。
 
 `v5_native` 直接解码原始视频并执行完整原生 C++ 推理管线：

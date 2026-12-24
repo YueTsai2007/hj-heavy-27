@@ -1,0 +1,7 @@
+prefix,mode,delay_frames,poses,negative_poses
+8,m4,7,11,0
+8,m5,0,18,0
+12,m4,8,10,0
+12,m5,0,18,0
+16,m4,0,18,0
+16,m5,0,18,0
