@@ -1,0 +1,5 @@
+train: images/train
+val: images/val
+test: images/test
+names: [station_front_face]
+kpt_shape: [7, 3]
