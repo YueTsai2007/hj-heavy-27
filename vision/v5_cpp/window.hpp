@@ -29,13 +29,14 @@ class Window {
     std::vector<cv::Point3d> xyz;
     std::deque<Frame> frames;
     cv::Mat previous;
+    bool crop_flow;
     std::deque<cv::Point2d> centers;
     int measure(Frame&, const cv::Mat& gray, int exclude, const cv::Mat& hud_mask,
                 std::set<int>* verified_slots = nullptr) const;
     void track(Frame&, const cv::Mat& gray) const;
     bool optimize();
 public:
-    Window(const Station&, const Camera&);
+    Window(const Station&, const Camera&, bool crop_flow=false);
     void reset();
     std::set<int> measure_slots(const cv::Mat& gray, const Pose& seed,
                                 const cv::Mat& hud_mask = cv::Mat()) const;

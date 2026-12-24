@@ -6,7 +6,7 @@
 namespace v5 {
 using P = cv::Point2d;
 
-Window::Window(const Station& m, const Camera& c) : model(m), camera(c), xyz(m.keys) {
+Window::Window(const Station& m, const Camera& c, bool crop) : model(m), camera(c), xyz(m.keys), crop_flow(crop) {
     for (int s = 0; s < 6; ++s) {
         const auto& poly = m.inlays[s];
         for (size_t j = 0; j < poly.size(); ++j) {
@@ -123,11 +123,20 @@ void Window::track(Frame& f, const cv::Mat& gray) const {
     if (a.size() < 8) return;
     std::vector<uchar> ok, reverse;
     std::vector<float> err, tmp;
-    cv::calcOpticalFlowPyrLK(previous, gray, a, b, ok, err, {17, 17}, 2);
-    cv::calcOpticalFlowPyrLK(gray, previous, b, back, reverse, tmp, {17, 17}, 2);
+    cv::Rect box(0,0,gray.cols,gray.rows);
+    if (crop_flow) {
+        // Keep pyramid sampling phase aligned with the full image.
+        auto bounds=cv::boundingRect(a);
+        int x=std::max(0, bounds.x-80)/4*4, y=std::max(0, bounds.y-80)/4*4;
+        box &= cv::Rect(x,y,bounds.br().x+80-x,bounds.br().y+80-y);
+        if (box.empty()) return;
+        for (auto& pt:a) pt-=cv::Point2f(float(x),float(y));
+    }
+    cv::calcOpticalFlowPyrLK(previous(box), gray(box), a, b, ok, err, {17, 17}, 2);
+    cv::calcOpticalFlowPyrLK(gray(box), previous(box), b, back, reverse, tmp, {17, 17}, 2);
     for (size_t i = 0; i < a.size(); ++i)
         if (ok[i] && reverse[i] && err[i] < 16 && cv::norm(back[i] - a[i]) < .8 &&
-            b[i].inside(cv::Rect2f(0, 0, float(gray.cols), float(gray.rows))))
+            b[i].inside(cv::Rect2f(0, 0, float(box.width), float(box.height))))
             f.flow.push_back({ids[i], P(b[i] - a[i])});
 }
 

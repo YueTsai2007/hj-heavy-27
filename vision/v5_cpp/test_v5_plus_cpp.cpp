@@ -1,3 +1,4 @@
+#include "contour_output.hpp"
 #include "search_budget.hpp"
 #include "geometry_refiner.hpp"
 #include "pose_ekf.hpp"
@@ -227,6 +228,35 @@ static void test_geometry_refiner(const Station& st) {
     }
 }
 
+static void test_contour_output(const Station& st) {
+    Camera c{{930,0,320,0,930,240,0,0,1}, {}};
+    Pose m{{0,0,900},{CV_PI,0,0},0};
+    Pixels q=st.project(c,m);
+    cv::Mat gray(480,640,CV_8U,cv::Scalar(210));
+    check(!ContourOutput::contour(gray,q),"flat region cannot refine scale");
+    std::vector<cv::Point> expanded;
+    for (size_t i=0;i<6;++i) expanded.emplace_back(q[6]+1.05*(q[i]-q[6]));
+    cv::fillConvexPoly(gray,expanded,cv::Scalar(12),cv::LINE_AA);
+    cv::GaussianBlur(gray,gray,{7,7},1.);
+    auto s=ContourOutput::contour(gray,q);
+    check(s && std::abs(*s-.05)<.025,"outward edge fit");
+    check(!ContourOutput::contour(gray,q,cv::Mat(gray.size(),CV_8U,cv::Scalar(255))),
+          "mask rejects edges");
+    ContourOutput tracker;
+    Pose updated=tracker.step(st,c,m,m,true,gray);
+    check(updated.t[2]<m.t[2] && cv::norm(st.project(c,updated)[6]-q[6])<1e-8,
+          "contour leaves center unchanged");
+    tracker.reset();
+    Pose fit=m;
+    fit.t[0]+=4;
+    auto first=tracker.step(st,c,m,fit,false,gray);
+    auto release=tracker.step(st,c,m,m,false,gray);
+    check(first.t[0]>release.t[0] && release.t[0]>0 && first.t[0]<4,
+          "continuous correction through release");
+    tracker.reset();
+    check(cv::norm(tracker.step(st,c,m,m,false,gray).t-m.t)==0,"reset on gap");
+}
+
 int main(int argc, char** argv) try {
     if (argc < 2) throw std::runtime_error("test_v5_plus_cpp geometry.json");
     Station st(argv[1]);
@@ -238,6 +268,7 @@ int main(int argc, char** argv) try {
     check(budget.restart(bright,false,5),"cut restarts search");
     check(!budget.restart(dark,false,6),"respect cooldown");
     check(!budget.restart(bright,true,0),"ignore cuts during tracking");
+    test_contour_output(st);
     test_geometry_refiner(st);
     test_ekf();
     test_pose_filter(st);

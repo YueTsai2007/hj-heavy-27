@@ -18,6 +18,7 @@ inline std::string configure_ort_options(
     const int n_threads = std::max(1, threads);
     options.SetIntraOpNumThreads(n_threads);
     options.SetInterOpNumThreads(1);
+    if (n_threads > 1) options.AddConfigEntry("session.force_spinning_stop", "1");
     options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
 
     std::string ep = ep_raw;

@@ -1,3 +1,4 @@
+#include "contour_output.hpp"
 #include "search_budget.hpp"
 #include "geometry_refiner.hpp"
 #include "pose_ekf.hpp"
@@ -120,8 +121,10 @@ int main(int argc, char** argv) try {
         throw std::runtime_error(
             "v5_native geometry.json station.onnx video.mp4 camera.txt|--approx "
             "[--roi roi_refiner.onnx] [--plus] [--mask-hud] [--no-stabilize|--pose-filter] [--no-translation] "
-            "[--count-search] [--recover] [--ekf|--m4|--m5] [--threads N] [--ep cpu|cuda|tensorrt]");
+            "[--count-search] [--recover] [--ekf|--m4|--m5|--m6] [--threads N] [--ep cpu|cuda|tensorrt]");
     }
+    ContourOutput contour_output;
+    bool m6=false;
     bool m5 = false, count_search = false;
     GeometryRefiner geometry;
     bool filter_output = false, recover = false, ekf = false;
@@ -134,6 +137,7 @@ int main(int argc, char** argv) try {
         else if (arg == "--plus") use_plus = true;
         else if (arg == "--no-stabilize") use_stab = false;
         else if (arg == "--count-search") count_search = true;
+        else if (arg == "--m6") m6 = m5 = ekf = recover = use_plus = true;
         else if (arg == "--m5") m5 = ekf = recover = use_plus = true;
         else if (arg == "--m4") ekf = recover = use_plus = true;
         else if (arg == "--ekf") ekf = true;
@@ -151,7 +155,7 @@ int main(int argc, char** argv) try {
     if (filter_output) use_stab = false;
     if (ekf && (!use_plus || filter_output))
         throw std::runtime_error("EKF needs --plus and excludes --pose-filter");
-    if (m5 && roi_path.empty()) throw std::runtime_error("--m5 requires --roi");
+    if (m5 && roi_path.empty()) throw std::runtime_error("--m5/--m6 requires --roi");
     PoseEKF adaptive;
     PoseFilter filter;
     Station station(argv[1]);
@@ -176,7 +180,7 @@ int main(int argc, char** argv) try {
             if (!(file >> d)) throw std::runtime_error("Invalid distortion");
     }
 
-    Window win(station, c);
+    Window win(station, c, m6 && approx);
     if (ekf && !approx) use_stab = false;
     EvidenceGate gate;
     Stabilizer stabilizer(station, c);
@@ -189,6 +193,7 @@ int main(int argc, char** argv) try {
     Pixels prior;
     int frame = 0, miss = 0, search = 0;
     int scan = 0;
+    double factor = 1;
     SearchBudget search_budget;
     const int hud_len = std::max(25, int(std::min(w, h) * 0.08) | 1);
     std::cout << std::setprecision(12);
@@ -210,8 +215,19 @@ int main(int argc, char** argv) try {
             const auto& t = tiles[search++ % 11];
             roi = t[2] ? crop(image.size(), {w * t[0], h * t[1]}, h * t[2]) : cv::Rect(0, 0, w, h);
         }
-        int calls = 1;
-        auto hits = net.run(image, roi, local ? .28f : .45f);
+        // The prior only locates the crop. A direct observation still requires
+        // seven current-frame network points, inlays, and downstream checks.
+        const bool can_track = m6 && local && approx && !miss;
+        const bool direct = can_track && frame%12!=0 && span*factor < .33*h;
+        int calls = direct ? 0 : 1;
+        std::vector<Detection> hits;
+        if (direct) {
+            Pixels proposal=prior;
+            for (int j=0;j<6;++j) proposal[j]=prior[6]+(prior[j]-prior[6])*factor;
+            hits.push_back({std::move(proposal),0.});
+        } else {
+            hits=net.run(image,roi,local ? .28f : .45f);
+        }
         // Extra views only on detector misses. Never relax the downstream evidence gate.
         // Keep cold-start coverage. Once lost, continue the primary rotating
         // tile search without repeated bursts of three extra network calls.
@@ -247,7 +263,16 @@ int main(int argc, char** argv) try {
         bool had_gray = false;
         std::string track_state = "LOST";
 
-        for (auto& hit : hits) {
+        bool from_roi=false;
+        const bool retry = can_track && calls<=1;
+        for (int pass=0; pass<=(retry ? 1 : 0) && !result; ++pass) {
+          const bool tracked=direct && pass==0;
+          if (pass) {
+              ++calls;
+              hits=net.run(image,direct ? roi : crop(image.size(),prior[6],span*2.35),.22f);
+              detected=std::chrono::steady_clock::now();
+          }
+          for (auto& hit : hits) {
             const auto& raw_p = hit.points;
             double size = cv::norm(raw_p[3] - raw_p[0]);
             if (size < 20 || size > 1.5 * h || !raw_p[6].inside(cv::Rect2d(0, 0, w, h))) continue;
@@ -258,7 +283,7 @@ int main(int argc, char** argv) try {
             cv::Mat hud_arg;
             if (mask_hud) {
                 if (last_hud_rect.area() > 0) hud_full(last_hud_rect).setTo(0);
-                cv::Rect hbox = roi_bbox(image.size(), raw_p, 1.75);
+                cv::Rect hbox = roi_bbox(image.size(), raw_p, direct ? 1.3 : 1.75);
                 if (hbox.area() > 0) {
                     hud_cyan_mask(image(hbox), hud_len).copyTo(hud_full(hbox));
                     last_hud_rect = hbox;
@@ -283,6 +308,16 @@ int main(int argc, char** argv) try {
                 }
             }
 
+            if (tracked) {
+                if (roi_pred.inlays.size()<4) continue;
+                if (roi_pred.kp_valid) seed_pts=roi_pred.validated_points;
+                else if (!fit_planar_hex7(roi_pred.keypoints_img,station.keys,seed_pts) ||
+                         std::abs(hex_span_x(seed_pts)/size-1.)>.28) continue;
+                double conf=0;
+                for (const auto& [id,slot]:roi_pred.inlays) conf+=slot.conf;
+                hit.score=conf/roi_pred.inlays.size();
+                if (hit.score<.70 || cv::norm(seed_pts[6]-prior[6])>.25*span) continue;
+            }
             // Initial 3D pose with non-coplanar 3D inlay IPPE disambiguation when available.
             const std::optional<Pose> solve_hint = prev ? prev : continuity_pose;
             std::optional<Pose> pose = has_roi
@@ -359,6 +394,7 @@ int main(int argc, char** argv) try {
                 corners = std::move(roi_pred.keypoints_img);
                 inlays = std::move(roi_pred.inlays);
             }
+            from_roi=tracked;
             score = hit.score;
             result = r;
             prev = final_pose;
@@ -366,8 +402,8 @@ int main(int argc, char** argv) try {
             prior = station.project(c, *final_pose);
             miss = 0;
             break;
+          }
         }
-
         if (!result) {
             win.reset();
             if (use_plus) {
@@ -392,9 +428,27 @@ int main(int argc, char** argv) try {
             else adaptive.reset();
         }
         if (m5) {
-            if (final_pose) final_pose = geometry.step(station,c,*final_pose,approx,coarse,corners,inlays);
-            else geometry.reset();
+            if (final_pose) {
+                const Pose base=*final_pose;
+                final_pose=geometry.step(station,c,base,approx,coarse,corners,inlays);
+                if (m6) final_pose=contour_output.step(station,c,base,*final_pose,approx,gray,
+                                                       mask_hud ? hud_full : cv::Mat{});
+                // When normal support is weak, a pair of consistent, independently
+                // detected centers may nudge the output. Never use the crop prior.
+                if (m6 && approx && !from_roi && result && result->slots<3 &&
+                    corners.size()==7 && cv::norm(coarse[6]-corners[6])<.05*span) {
+                    auto center=station.project(c,*final_pose)[6];
+                    auto delta=(coarse[6]+corners[6])*.5-center;
+                    double gain=std::min(.35,1.5/std::max(.01,cv::norm(delta)));
+                    final_pose->t[0]+=gain*delta.x*final_pose->t[2]/c.K(0,0);
+                    final_pose->t[1]+=gain*delta.y*final_pose->t[2]/c.K(1,1);
+                }
+            } else {
+                geometry.reset();
+                contour_output.reset();
+            }
         }
+        if (m6 && approx) factor = final_pose && prev ? std::clamp(prev->t[2]/final_pose->t[2],1.,1.25) : 1.;
         if (filter_output) {
             if (final_pose) final_pose = filter.step(*final_pose, station, c);
             else filter.reset();
