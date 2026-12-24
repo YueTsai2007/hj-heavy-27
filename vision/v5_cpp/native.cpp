@@ -1,3 +1,4 @@
+#include "pose_filter.hpp"
 #include <fstream>
 #include "contour_pose.hpp"
 #include "detector.hpp"
@@ -115,9 +116,10 @@ int main(int argc, char** argv) try {
     if (argc < 5) {
         throw std::runtime_error(
             "v5_native geometry.json station.onnx video.mp4 camera.txt|--approx "
-            "[--roi roi_refiner.onnx] [--plus] [--mask-hud] [--no-stabilize] [--no-translation] "
+            "[--roi roi_refiner.onnx] [--plus] [--mask-hud] [--no-stabilize|--pose-filter] [--no-translation] "
             "[--threads N] [--ep cpu|cuda|tensorrt]");
     }
+    bool filter_output = false;
     bool mask_hud = false, use_plus = false, use_stab = true, use_trans = true;
     int threads = 1;
     std::string ep = "cpu", roi_path;
@@ -126,6 +128,7 @@ int main(int argc, char** argv) try {
         if (arg == "--mask-hud") mask_hud = true;
         else if (arg == "--plus") use_plus = true;
         else if (arg == "--no-stabilize") use_stab = false;
+        else if (arg == "--pose-filter") filter_output = true;
         else if (arg == "--no-translation") use_trans = false;
         else if (arg == "--roi" && i + 1 < argc) roi_path = argv[++i];
         else if (arg == "--threads" && i + 1 < argc) threads = std::stoi(argv[++i]);
@@ -134,6 +137,9 @@ int main(int argc, char** argv) try {
     }
 
     cv::setNumThreads(1);
+    if (filter_output && !use_plus) throw std::runtime_error("--pose-filter requires --plus");
+    if (filter_output) use_stab = false;
+    PoseFilter filter;
     Station station(argv[1]);
     Detector net(argv[2], threads, ep);
     std::unique_ptr<ROIRefiner> roi_net;
@@ -328,6 +334,10 @@ int main(int argc, char** argv) try {
             if (miss >= 6) prior.clear();
         }
 
+        if (filter_output) {
+            if (final_pose) final_pose = filter.step(*final_pose, station, c);
+            else filter.reset();
+        }
         const auto end = std::chrono::steady_clock::now();
         std::cout << frame++ << ' ' << std::chrono::duration<double, std::milli>(end - start).count()
                   << ' ' << std::chrono::duration<double, std::milli>(detected - start).count()

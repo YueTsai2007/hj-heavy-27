@@ -1,3 +1,4 @@
+#include "pose_filter.hpp"
 #include "guard.hpp"
 #include "stabilizer.hpp"
 #include "station.hpp"
@@ -120,9 +121,36 @@ static void test_translation_fit(const Station& st) {
     std::cout << "TranslationFit OK\n";
 }
 
+static void test_pose_filter(const Station& st) {
+    Camera cam{{930,0,639.5,0,930,295.5,0,0,1}, {}};
+    PoseFilter filter;
+    Pose m{{0,0,1000}, {CV_PI-0.015,0,0}, 0};
+    for (int i=0; i<6; ++i) {
+        m.t[0] = 3*i;
+        m.r[0] = CV_PI-0.015+0.01*i;
+        if (m.r[0] > CV_PI) m.r[0] -= 2*CV_PI;
+        auto out = filter.step(m, st, cam);
+        check(cv::norm(st.project(cam, out), st.project(cam, m)) < 1e-5,
+              "constant velocity across Rodrigues branch cut");
+    }
+    m.t[0] += 3.4;
+    m.r[0] += 0.01;
+    auto out = filter.step(m, st, cam);
+    check(out.t[0] < m.t[0] && out.t[0] > m.t[0]-0.4, "damp small jitter");
+    m.t[0] += 6;
+    m.r[0] += 0.01;
+    check(cv::norm(filter.step(m, st, cam).t-m.t) == 0, "pixel bound");
+    filter.reset();
+    check(cv::norm(filter.step(m, st, cam).t-m.t) == 0, "reacquire");
+    filter.step(m, st, cam);
+    m.t[2] += 100;
+    check(cv::norm(filter.step(m, st, cam).t-m.t) == 0, "depth jump");
+}
+
 int main(int argc, char** argv) try {
     if (argc < 2) throw std::runtime_error("test_v5_plus_cpp geometry.json");
     Station st(argv[1]);
+    test_pose_filter(st);
     test_guard(st);
     test_stabilizer(st);
     test_translation_fit(st);
