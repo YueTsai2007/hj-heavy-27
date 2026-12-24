@@ -1,0 +1,152 @@
+{
+  "source": "visual.glb",
+  "model_state": "Station base after all removable energy units have been taken out",
+  "source_sha256": "9086ee12a6ab7dfd4fac16bdc904e089b1c8d22d8b7c508f1019f60b3598e56e",
+  "unit": "mm",
+  "coordinate_system": {
+    "origin": "Junction of the three front ribs, at representative front surface depth",
+    "x": "To the right in the upright front view (GLB local +Y)",
+    "y": "Up in the upright front view (GLB local +Z)",
+    "z": "Out of the front plate (GLB local +X)",
+    "glb_mesh_local_origin_m": [
+      -13.09898,
+      -4.928891,
+      -1.112032
+    ],
+    "glb_scene_origin_m": [
+      -0.758487,
+      -0.670553,
+      0.123162
+    ]
+  },
+  "front_hex_corners": [
+    [
+      -73.4,
+      -2.0,
+      0.0
+    ],
+    [
+      -38.4,
+      62.5,
+      0.0
+    ],
+    [
+      35.0,
+      64.5,
+      0.0
+    ],
+    [
+      73.3,
+      1.9,
+      0.0
+    ],
+    [
+      38.4,
+      -62.5,
+      0.0
+    ],
+    [
+      -35.0,
+      -64.6,
+      0.0
+    ]
+  ],
+  "front_hex_order": [
+    "left",
+    "upper_left",
+    "upper_right",
+    "right",
+    "lower_right",
+    "lower_left"
+  ],
+  "rib_junction": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "rib_display_tips": [
+    [
+      55.0,
+      1.4,
+      0.0
+    ],
+    [
+      -28.8,
+      46.9,
+      0.0
+    ],
+    [
+      -26.2,
+      -48.4,
+      0.0
+    ]
+  ],
+  "rib_display_order": [
+    "right",
+    "upper_left",
+    "lower_left"
+  ],
+  "front_fastener_holes": [
+    [
+      7.5,
+      58.9,
+      0.0
+    ],
+    [
+      45.5,
+      38.4,
+      0.0
+    ],
+    [
+      54.8,
+      23.0,
+      0.0
+    ],
+    [
+      55.9,
+      -20.1,
+      0.0
+    ],
+    [
+      47.3,
+      -35.9,
+      0.0
+    ],
+    [
+      10.5,
+      -58.5,
+      0.0
+    ],
+    [
+      -7.5,
+      -59.0,
+      0.0
+    ],
+    [
+      -45.4,
+      -38.4,
+      0.0
+    ],
+    [
+      -54.8,
+      -23.1,
+      0.0
+    ],
+    [
+      -55.9,
+      20.1,
+      0.0
+    ],
+    [
+      -47.3,
+      35.9,
+      0.0
+    ],
+    [
+      -10.5,
+      58.5,
+      0.0
+    ]
+  ],
+  "measurement": "Front depth sampled at 0.45 mm per pixel from the supplied GLB. Virtual corners are intersections of straight perimeter edges. Screw-hole coordinates refer to their front-plane projections. Rib display tips lie 55 mm from the fitted junction along each physical rib, before it merges into the perimeter. Values describe the supplied model."
+}

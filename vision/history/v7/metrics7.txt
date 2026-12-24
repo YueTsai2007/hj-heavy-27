@@ -1,0 +1,9 @@
+test.mp4 full 108 108 108
+test.mp4 raw 108 108 108
+test.mp4 log 108 108 108
+test.mp4 full 108 108 108
+empty.mp4 full 92 0 0
+paired 108 median p95 max [0.42531549 3.33088704 4.59727951]
+raw ridge contrast [3.    4.375]
+log ridge contrast [12.875 16.25 ]
+full ridge contrast [15.75 20.25]

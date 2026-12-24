@@ -1,0 +1,10 @@
+Counter({'TRACK': 107, 'INIT': 1})
+center/outer d2 median,p95 [ 4.30924858 16.04254532] [ 5.17240308 18.17410763] center/outer err 15.098432145061066 14.420920794914924 max 27.032004975913914
+lag sweep [(-2, np.float64(16.39)), (-1, np.float64(17.12)), (0, np.float64(16.56)), (1, np.float64(19.39)), (2, np.float64(21.89))]
+center/outer d2 median,p95 [ 3.46516679 16.97425135] [ 3.82172284 16.91742383] center/outer err 13.990510304139695 13.703999358197155 max 23.92547622466903
+lag sweep [(-2, np.float64(15.64)), (-1, np.float64(16.33)), (0, np.float64(15.85)), (1, np.float64(18.32)), (2, np.float64(20.94))]
+template pairs 104
+motion residual median p95 [0.75378025 4.19690509]
+velocity correlation at lags -2..2 [0.326, 0.037, 0.899, 0.046, 0.305]
+motion residual median p95 [0.47463521 3.25402989]
+velocity correlation at lags -2..2 [0.301, 0.049, 0.93, 0.049, 0.309]

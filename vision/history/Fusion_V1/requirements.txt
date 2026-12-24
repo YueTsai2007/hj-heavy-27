@@ -1,0 +1,5 @@
+ultralytics==8.4.234
+opencv-python>=4.8
+numpy>=1.24
+PyYAML>=6
+polars>=1.0

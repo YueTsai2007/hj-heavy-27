@@ -1,0 +1,20 @@
+previous.csv center / corners median px 3.342520273272816 5.318225234040449
+f9e.csv center / corners median px 3.3425217967678886 5.3404252595119495
+previous 603 output 264 confirmed 246
+near static pairs 122 median/P95 [0.16817967 1.27135334]
+all matched pairs 246 median/P95 [0.49620482 4.14749879]
+d2 center median/P95 [ 3.05382663 23.34144979]
+f9e 603 output 264 confirmed 246
+near static pairs 122 median/P95 [0.10406011 1.26299053]
+all matched pairs 246 median/P95 [0.48823888 4.25100215]
+d2 center median/P95 [ 3.2043285  23.34611752]
+previous09d 3710 output 1474 confirmed 1452
+near static pairs 1011 median/P95 [0.08453848 0.25906834]
+all matched pairs 1460 median/P95 [0.1344897 1.0460791]
+d2 center median/P95 [0.16048738 3.03542759]
+09d 3710 output 1474 confirmed 1452
+near static pairs 1011 median/P95 [0.06463136 0.24198236]
+all matched pairs 1460 median/P95 [0.10550639 1.10393943]
+d2 center median/P95 [0.13743232 2.98928387]
+oldtime confirmed 105 ms median/P95 [112.98 148.12]
+newtime confirmed 105 ms median/P95 [ 87.3   124.582]
