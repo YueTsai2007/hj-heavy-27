@@ -134,6 +134,41 @@ def direction(x, y, bins):
     return np.rint(np.arctan2(y, x) * bins / np.pi).astype(int) % bins
 
 
+def distance_fields(edges, angles, bins):
+    fields = []
+    for i in range(bins):
+        mask = edges & (angles == i)
+        dist = cv.distanceTransform((~mask).astype("uint8"), cv.DIST_L2, 5)
+        fields.append(np.minimum(dist, 9))
+    fields = np.stack(fields)
+    adjacent = np.minimum(np.roll(fields, 1, 0), np.roll(fields, -1, 0))
+    return np.minimum(fields, adjacent + 1.5)
+
+
+def panel_edges(gray, bins, hud_mask=None):
+    """Keep coherent dark-metal transitions above the local noise floor."""
+    smooth = cv.GaussianBlur(gray.astype(np.float32), (7, 7), 1.25)
+    dx = cv.Sobel(smooth, cv.CV_32F, 1, 0)
+    dy = cv.Sobel(smooth, cv.CV_32F, 0, 1)
+    # Use sub-grey-level derivatives to avoid quantizing faint transitions.
+    # Median gradient in the panel tracks noise and compression across frames.
+    magnitude = cv.magnitude(dx, dy)
+    dark = smooth < 60
+    threshold = max(6., 2.5 * float(np.median(magnitude[dark]))) if dark.any() else 70.
+    scale = 16
+    edges = cv.Canny(np.int16(dx*scale), np.int16(dy*scale),
+                     0.5*scale*threshold, scale*threshold, L2gradient=True) > 0
+    # A true edge maintains a common gradient direction across a neighborhood.
+    xx = cv.blur(dx*dx, (7, 7))
+    yy = cv.blur(dy*dy, (7, 7))
+    xy = cv.blur(dx*dy, (7, 7))
+    coherent = cv.magnitude(xx-yy, 2*xy) > 0.75*(xx+yy)
+    edges &= dark & coherent
+    if hud_mask is not None:
+        edges &= cv.dilate(hud_mask.astype(np.uint8), np.ones((7, 7), np.uint8)) == 0
+    return edges, direction(dx, dy, bins)
+
+
 class Chamfer:
     """Freeze visibility and edge orientation per frame, differentiate subpixel distance."""
 
@@ -155,6 +190,7 @@ class Chamfer:
         self.xyz = xyz[valid]
         self.K = K
         self.names = name[valid]
+        self.confidence = np.ones(len(self.xyz))
         if not len(self.xyz):
             return
         uv = uv[valid]
@@ -169,14 +205,31 @@ class Chamfer:
             hud_patch = cv.dilate(hud_mask[y0:y1, x0:x1].astype(np.uint8), np.ones((3, 3), np.uint8))
             edges &= hud_patch == 0
         angles = direction(cv.Sobel(patch, cv.CV_32F, 1, 0), cv.Sobel(patch, cv.CV_32F, 0, 1), bins)
-        fields = []
-        for i in range(bins):
-            mask = edges & (angles == i)
-            dist = cv.distanceTransform((~mask).astype("uint8"), cv.DIST_L2, 5)
-            fields.append(np.minimum(dist, 9))
-        fields = np.stack(fields)
-        adjacent = np.minimum(np.roll(fields, 1, 0), np.roll(fields, -1, 0))
-        self.fields = np.minimum(fields, adjacent + 1.5)
+        self.fields = distance_fields(edges, angles, bins)
+        self.panel = None
+        front = (self.names == "hex") | (self.names == "rib")
+        if not front.any():
+            return
+        # Keep weak responses out of the other CAD features' distance fields.
+        start = np.maximum(0, np.floor(uv[front].min(0)).astype(int) - 12)
+        end = np.ceil(uv[front].max(0)).astype(int) + 13
+        region = np.s_[start[1]:end[1], start[0]:end[0]]
+        hidden = None if hud_mask is None else hud_mask[region]
+        weak, orientation = panel_edges(gray[region], bins, hidden)
+        if not weak.any():
+            return
+        fields = distance_fields(weak, orientation, bins)
+        idx = np.flatnonzero(front)
+        u, v = np.rint(uv[idx] - start).astype(int).T
+        x, y = np.rint(uv[idx] - self.origin).astype(int).T
+        strong = self.fields[self.bin[idx], y, x]
+        nearby = fields[self.bin[idx], v, u]
+        use = (nearby < 4) & (strong >= 9)
+        if use.any():
+            self.panel = idx[use], fields, start - self.origin
+            # Weak edges on bevels may be several pixels from the virtual
+            # CAD outline. Downweight them relative to lamp contours.
+            self.confidence[idx[use]] = 0.03
 
     def linearize(self, pose):
         if not len(self.xyz):
@@ -195,6 +248,11 @@ class Chamfer:
         weights = np.exp(-np.sum(offset**2, axis=2) / (2 * variance))
         weights /= np.maximum(weights.sum(axis=1, keepdims=True), 1e-12)
         samples = self.fields[self.bin[:, None], iy.clip(0, h-1), ix.clip(0, w-1)]
+        if self.panel is not None:
+            idx, fields, shift = self.panel
+            px = (ix[idx] - shift[0]).clip(0, fields.shape[2]-1)
+            py = (iy[idx] - shift[1]).clip(0, fields.shape[1]-1)
+            samples[idx] = fields[self.bin[idx, None], py, px]
         distance = (weights * samples).sum(axis=1)
         gradient = np.einsum("ni,nij->nj", weights * (samples - distance[:, None]), offset) / variance
         distance[~inside] = 9

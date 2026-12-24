@@ -75,7 +75,7 @@ class PoseWindow:
             for i, frame in enumerate(self.frames):
                 block = slice(6*i, 6*i+6)
                 dist, jac = frame.field.linearize(poses[i])
-                accumulate(H[block, block], g[block], dist, jac, 1)
+                accumulate(H[block, block], g[block], dist, jac, frame.field.confidence)
                 uv, jac = project(self.landmarks, poses[i], self.K)
                 accumulate(H[block, block], g[block], uv-frame.anchor, jac, 4)
                 # A blurred bright edge can move outward along its whole perimeter.
@@ -111,7 +111,8 @@ class PoseWindow:
 
     def step(self, gray, seed, hud_mask=None):
         field = Chamfer(gray, seed, self.K, self.curves, self.depth.render(seed), hud_mask=hud_mask)
-        if len(field.xyz) < 40 or (field.linearize(seed)[0] < 4).sum() < 30:
+        support = field.linearize(seed)[0] < 4
+        if len(field.xyz) < 40 or field.confidence[support].sum() < 30:
             self.reset()
             return seed
         motion = None

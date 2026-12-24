@@ -86,3 +86,36 @@ def test_mounting_edges_unique_and_safe_close_and_hud_mask():
     all_hud = np.ones_like(gray, dtype=bool)
     masked = Chamfer(gray, pose, frame["K"], curves, depth, hud_mask=all_hud)
     assert np.allclose(masked.linearize(pose)[0], 9.0)
+
+
+def test_dark_panel_direction_and_feature_isolation():
+    gray = np.full((80, 100), 12, np.uint8)
+    gray[:, 50:] = 18
+    names = np.array(["hex", "rib", "inlay", "hole", "mount", "rib"])
+    # Stay within one 4x4 footprint for the finite difference.
+    xyz = np.tile([50.2, 40.3, 1000.], (len(names), 1))
+    tangent = np.tile([0., 1., 0.], (len(names), 1))
+    tangent[-1] = [1., 0., 0.]
+    pose = np.zeros(6)
+    camera = np.diag([1000., 1000., 1.])
+    curves = xyz, tangent, names
+    depth = np.zeros_like(gray)
+    field = Chamfer(gray, pose, camera, curves, depth)
+    dist, jac = field.linearize(pose)
+    assert np.all(dist[:2] < 2)
+    assert np.allclose(dist[2:], 9)
+    assert np.all((field.confidence[:2] > 0) & (field.confidence[:2] < 1))
+    assert np.all(field.confidence[2:] == 1)
+    shift = np.array([0., 0., 0., 1e-4, 0., 0.])
+    diff = field.linearize(shift)[0] - field.linearize(-shift)[0]
+    assert np.allclose(jac[:, 3], diff / 2e-4, atol=1e-4)
+    hud = np.zeros_like(gray)
+    hud[:, 49:51] = 255
+    masked = Chamfer(gray, pose, camera, curves, depth, hud_mask=hud)
+    assert np.allclose(masked.linearize(pose)[0], 9)
+
+    # A nearby high-contrast transition takes priority over the faint one.
+    gray[:, 56:] = 140
+    strong = Chamfer(gray, pose, camera, curves, depth)
+    assert np.all(strong.confidence == 1)
+    assert np.all(strong.linearize(pose)[0][:2] > 4)
