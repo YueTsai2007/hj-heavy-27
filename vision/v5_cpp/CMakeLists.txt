@@ -22,3 +22,13 @@ add_test(NAME geometry COMMAND v5_pose ${CMAKE_CURRENT_SOURCE_DIR}/../v4/station
 add_executable(v5_window replay.cpp)
 target_link_libraries(v5_window PRIVATE v5_geometry)
 add_test(NAME window COMMAND v5_window ${CMAKE_CURRENT_SOURCE_DIR}/../v4/station_geometry.json --self-test)
+
+set(ONNXRUNTIME_ROOT "" CACHE PATH "Extracted ONNX Runtime C++ SDK")
+if(ONNXRUNTIME_ROOT)
+  find_library(ORT_LIB onnxruntime PATHS "${ONNXRUNTIME_ROOT}/lib" NO_DEFAULT_PATH)
+  add_executable(v5_native native.cpp detector.cpp)
+  target_include_directories(v5_native PRIVATE "${ONNXRUNTIME_ROOT}/include")
+  target_link_libraries(v5_native PRIVATE v5_geometry ${ORT_LIB})
+  set_target_properties(v5_native PROPERTIES BUILD_RPATH "$ORIGIN")
+  add_test(NAME decode COMMAND v5_native --self-test)
+endif()
