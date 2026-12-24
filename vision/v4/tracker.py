@@ -9,8 +9,9 @@ from typing import Dict, Optional, Tuple
 import cv2 as cv
 import numpy as np
 
-from vision.v4.cad_model import load_station_geometry
+from vision.v4.cad_model import estimate_approx_K, load_station_geometry
 from vision.v4.detector import DEFAULT_STAGE1_WEIGHTS, CoarseDetector, fit_planar_hex7
+from vision.v4.support import fit_contour_pose, guide_panel, trace_inlay, update_translation
 from vision.v4.pose3d import PoseEstimatorV4
 from vision.v4.refiner import DEFAULT_ROI_WEIGHTS, GeometricRefiner, hud_cyan_mask
 
@@ -115,7 +116,9 @@ class StationTrackerV4:
             raise ValueError(f"Invalid frame rate: {fps}")
         self.size = (int(size[0]), int(size[1]))
         self.fps = float(fps)
-        if fusion not in ("off", "legacy", "adaptive"):
+        if fusion == "guided" and mode != "hybrid":
+            raise ValueError("guided fusion requires hybrid mode")
+        if fusion not in ("off", "legacy", "adaptive", "guided"):
             raise ValueError(f"Unknown fusion mode: {fusion}")
         self.fusion = fusion
         self.mode = mode
@@ -141,6 +144,7 @@ class StationTrackerV4:
         self.reset()
 
     def reset(self) -> None:
+        self.panel_observation = None
         self.prev_gray: Optional[np.ndarray] = None
         self.last_pts: Optional[np.ndarray] = None
         self.last_smooth_pts: Optional[np.ndarray] = None
@@ -179,9 +183,11 @@ class StationTrackerV4:
         gray = cv.cvtColor(im, cv.COLOR_BGR2GRAY)
 
         # Optical-flow prior prediction for Stage-1 ROI placement when already tracking.
+        hud_m = None
         flow_pts = None
         prior_pts = None
-        if self.last_pts is not None and self.prev_gray is not None and self.miss_age <= 3:
+        max_gap = 6 if self.fusion == "guided" else 3
+        if self.last_pts is not None and self.prev_gray is not None and self.miss_age <= max_gap:
             hud_m = hud_cyan_mask(im) if self.mask_hud else None
             flow_pts = _lk_coast_step(self.prev_gray, gray, self.last_pts, hud_m, self.hex_xy_mm)
             prior_pts = flow_pts if flow_pts is not None else self.last_pts
@@ -191,8 +197,21 @@ class StationTrackerV4:
         coarse_pts, score, roi_box, searches = self.detector.detect_frame(
             im, prior_pts=prior_pts, miss_age=self.miss_age
         )
+        # Retry a smaller crop only on an active track with reliable LK.
+        # Keep normal confidence and photometric gates for confirmation.
+        if (self.fusion == "guided" and coarse_pts is None and flow_pts is not None
+                and self.ever_confirmed and searches < 2 and dt <= 2./self.fps):
+            candidate, confidence, box, count = self.detector.retry_partial(im, flow_pts)
+            searches += count
+            if candidate is not None:
+                coarse_pts, score, roi_box = candidate, confidence, box
         ms_det = (time.perf_counter() - t0) * 1000.0
 
+        # A short YOLO gap may still have independently verifiable lamp contours.
+        # A flow seed is never a new observation or a control confirmation.
+        partial = (self.fusion == "guided" and coarse_pts is None and flow_pts is not None
+                   and self.ever_confirmed and self.coast_time + dt <= .25
+                   and self.miss_age < 6 and dt <= 2./self.fps)
         # 2. Stage-2 exposure-adaptive 3D geometric refinement (or non-confirming short COAST).
         ms_ref = 0.0
         ms_pose = 0.0
@@ -214,6 +233,25 @@ class StationTrackerV4:
         inlay_probs_48 = None
         ambiguity = 1.0
 
+        guided = self.fusion == "guided"
+        contours = {}
+        factor = 1.
+        if partial:
+            # Only recenter a coast with independent edges on separated slots.
+            span = np.ptp(flow_pts[:6,0])
+            offsets = []
+            for slot, lamp in self.geom.inlays.items():
+                j = lamp.edge_idx
+                a, b = flow_pts[j], flow_pts[(j+1)%6]
+                seed = flow_pts[6] + 1.35*((a+b)/2 - flow_pts[6])
+                poly = trace_inlay(im, seed, b-a, span, hud_m)
+                if poly is not None:
+                    contours[slot] = poly.tolist()
+                    offsets.append(cv.minAreaRect(poly.astype(np.float32))[0]-seed)
+            if len(offsets) >= 3:
+                delta = np.median(offsets, axis=0)
+                if np.linalg.norm(delta) < .04*span:
+                    prior_pts = flow_pts + .25*delta
         if coarse_pts is not None:
             t1 = time.perf_counter()
             prior_pose = (
@@ -243,8 +281,7 @@ class StationTrackerV4:
             }
 
             measurement = out_pts
-            # LK already compensates motion. Fuse only verified flow, never the
-            # stale search fallback, and keep calibrated pose measurements intact.
+            pose_r, pose_t = ref.rvec, ref.tvec_mm
             if (self.fusion == "legacy" and self.pose_est is None and self.mode == "hybrid"
                     and flow_pts is not None and self.miss_age == 0):
                 span = max(24., float(np.ptp(out_pts[:6, 0])))
@@ -259,10 +296,57 @@ class StationTrackerV4:
             # Adaptive output must not drive the next LK estimate or YOLO crop.
             # Retain the same prediction state as the original, unfused tracker.
             next_prior = None
-            if self.fusion == "adaptive" and self.pose_est is None and self.mode == "hybrid":
+            if (guided or (self.fusion == "adaptive" and self.pose_est is None)) and self.mode == "hybrid":
                 next_prior = measurement.copy()
                 reliable_flow = flow_pts if self.miss_age == 0 and dt <= 2. / self.fps else None
                 out_pts, flow_weight = _center_consensus(measurement, raw_coarse, reliable_flow)
+
+                if guided and ref.valid:
+                    if hud_m is None and self.mask_hud:
+                        hud_m = hud_cyan_mask(im)
+                    out_pts, factor, self.panel_observation = guide_panel(
+                        gray, hud_m, self.geom, measurement, out_pts, raw_coarse,
+                        reliable_flow, self.panel_observation, self.last_pts,
+                    )
+                    span = float(np.ptp(out_pts[:6, 0]))
+                    for slot, obs in ref.inlays.items():
+                        edge = self.geom.inlays[slot].edge_idx
+                        tangent = out_pts[(edge+1)%6]-out_pts[edge]
+                        uv = obs.uv
+                        if D is not None and np.any(D):
+                            ray = np.linalg.solve(K, np.r_[uv, 1.])
+                            uv = cv.projectPoints(ray[None], np.zeros(3), np.zeros(3), K, D)[0][0,0]
+                            inlay_dict[slot][:2] = uv.tolist()
+                        poly = trace_inlay(im, uv, tangent, span, hud_m)
+                        if poly is not None:
+                            contours[slot] = poly.tolist()
+                    if self.pose_est is not None:
+                        # Do not duplicate correlated observations in the EKF.
+                        # Trust a converged silhouette solution over a 2D seed.
+                        trusted = any(v.source == "silhouette" for v in ref.inlays.values())
+                        fit = None if trusted else fit_contour_pose(
+                            self.geom, contours, ref.rvec, ref.tvec_mm, K, D, span)
+                        if fit is not None:
+                            pose_r, pose_t = fit
+                            out_pts = cv.projectPoints(self.geom.keypoints7_mm, pose_r, pose_t, K, D)[0][:,0]
+                            factor = float(np.ptp(out_pts[:6,0])/np.ptp(measurement[:6,0]))
+                        elif not trusted:
+                            # Do not infer metric depth from a 2D fastener fit.
+                            pose_t = update_translation(ref.tvec_mm, out_pts[6], K, D, .3)
+                    elif len(contours) >= 4:
+                        # Approximate intrinsics may guide pixels only. Never publish
+                        # this auxiliary solution as a metric pose.
+                        approx = estimate_approx_K(*self.size)
+                        fit = fit_contour_pose(
+                            self.geom, contours, ref.rvec, ref.tvec_mm, approx, np.zeros(5), span)
+                        if fit is not None:
+                            projected = cv.projectPoints(
+                                self.geom.keypoints7_mm, *fit, approx, None)[0][:, 0]
+                            if np.linalg.norm(projected[6] - out_pts[6]) < .05 * span:
+                                out_pts = projected
+                                factor = float(np.ptp(out_pts[:6,0])/np.ptp(measurement[:6,0]))
+                elif guided:
+                    self.panel_observation = None
 
             if self.smooth_2d and self.last_smooth_pts is not None:
                 # Optional display-only mild smoothing (disabled by default for zero control lag).
@@ -273,7 +357,8 @@ class StationTrackerV4:
             self.last_smooth_pts = out_pts.copy()
 
             observed = True
-            self.obs_streak += 1
+            supported = ref.valid and (edge_count >= 2 or inlay_count >= 2)
+            self.obs_streak = self.obs_streak + 1 if not guided or supported else 0
             was_missing = self.miss_age > 0
             self.miss_age = 0
             self.coast_time = 0.0
@@ -290,8 +375,8 @@ class StationTrackerV4:
                 t2 = time.perf_counter()
                 span = max(24.0, float(np.ptp(out_pts[:6, 0])))
                 pose_out = self.pose_est.step(
-                    ref.rvec if ref.valid else None,
-                    ref.tvec_mm if ref.valid else None,
+                    pose_r if ref.valid else None,
+                    pose_t if ref.valid else None,
                     confirmed=confirmed,
                     dt=dt,
                     geom_rmse_px=geom_rmse if np.isfinite(geom_rmse) else 4.0,
@@ -302,11 +387,14 @@ class StationTrackerV4:
                 )
                 ms_pose = (time.perf_counter() - t2) * 1000.0
         else:
+            self.panel_observation = None
             self.obs_streak = 0
             self.miss_age += 1
             self.coast_time += dt
             self.last_smooth_pts = None
             # Non-confirming short-term LK coast (never triggers confirmed=True!).
+            if guided and flow_pts is None:
+                prior_pts = None
             if self.ever_confirmed and prior_pts is not None and self.coast_time <= 0.25 and self.miss_age <= 6:
                 out_pts = prior_pts
                 self.last_pts = prior_pts.copy()
@@ -321,6 +409,10 @@ class StationTrackerV4:
             if self.pose_est is not None:
                 self.pose_est.step(None, None, confirmed=False, dt=dt, odom_twist=odom_twist)
 
+        if guided and state == "LOST":
+            self.last_pts = None
+            self.ever_confirmed = False
+            self.last_rvec = self.last_tvec = None
         self.prev_gray = gray
         total_ms = (time.perf_counter() - t_start) * 1000.0
         tracking_state = {
@@ -342,6 +434,8 @@ class StationTrackerV4:
             "flow_weight": flow_weight,
             "roi_net_points": roi_net_pts,
             "inlays": inlay_dict,
+            "contours": contours,
+            "scale_factor": factor,
             "edges": edges_out,
             "edge_count": int(edge_count),
             "inlay_count": int(inlay_count),

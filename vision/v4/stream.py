@@ -56,6 +56,8 @@ def track_stream(
     mask_hud: bool = False,
     stage1_weights: Path = DEFAULT_STAGE1_WEIGHTS,
     roi_weights: Path = DEFAULT_ROI_WEIGHTS,
+    fusion: str = "off",
+    protect_seed: bool = False,
 ) -> Iterator[dict]:
     """Yield live tracking results with monotonic captured_at timestamps."""
     cap = cv.VideoCapture(camera)
@@ -69,6 +71,7 @@ def track_stream(
         stage1_weights=stage1_weights,
         roi_weights=roi_weights,
         camera=calibration,
+        fusion=fusion, protect_seed=protect_seed,
         mode=mode,
         mask_hud=mask_hud,
     )

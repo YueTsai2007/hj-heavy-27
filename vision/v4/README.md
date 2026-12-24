@@ -1,5 +1,7 @@
 # Vision V4 — 零模板、曝光自适应 3D CAD 识别与对位（WIP）
 
+> 本分支新增 [Guided 运行方式、实拍回放和仿真评估](GUIDED.md)，使用 `--fusion guided` 启用。
+
 > 当前默认恢复原版 V4。新版平移修正可用 `--fusion adaptive` 开启，详见[五组消融及视频评估](eval/ablation/README.md)。
 
 > **分支与隔离说明**：本版本独立开发于 Git 分支 `vision-v4`，所有代码、权重与评估产物仅位于 `vision/v4/` 下，**未修改**原有 `vision/fusion/`、`vision/docking/`、`vision/cad/`、`vision/render/` 等任何目录（`git diff --stat vision -- ':!vision/v4'` 为空）。  

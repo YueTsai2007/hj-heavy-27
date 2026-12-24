@@ -28,6 +28,8 @@ def draw_overlay(frame: np.ndarray, res: dict) -> np.ndarray:
         for i in range(6):
             cv.circle(vis, tuple(q[i]), 3, color, -1, cv.LINE_AA)
         cv.circle(vis, tuple(q[6]), 4, (0, 255, 80) if res["confirmed"] else (0, 150, 255), -1, cv.LINE_AA)
+    for poly in res.get("contours", {}).values():
+        cv.polylines(vis, [np.int32(poly)], True, (255, 180, 40), 2, cv.LINE_AA)
     for sid, val in res.get("inlays", {}).items():
         u, v, conf = val
         cv.circle(vis, (int(round(u)), int(round(v))), 4, (255, 160, 40), -1, cv.LINE_AA)
@@ -55,7 +57,7 @@ def main() -> None:
     ap.add_argument("--teach", action="store_true", help="Record 30 stationary frames as docking goal")
     ap.add_argument("--mode", choices=["hybrid", "geometric"], default="hybrid")
     ap.add_argument("--mask-hud", action="store_true", help="Enable cyan broadcast HUD overlay masking")
-    ap.add_argument("--fusion", choices=["off", "adaptive", "legacy"], default="off")
+    ap.add_argument("--fusion", choices=["off", "adaptive", "legacy", "guided"], default="off")
     ap.add_argument("--protect-seed", action="store_true", help="Experimental seven-point guard")
     ap.add_argument("--smooth-2d", action="store_true", help="Enable mild 2D display smoothing")
     ap.add_argument("--weights", type=Path, default=DEFAULT_STAGE1_WEIGHTS)
@@ -142,6 +144,8 @@ def main() -> None:
                             "geom_rmse_px": res["geom_rmse_px"],
                             "points": res["points"].tolist() if res["points"] is not None else None,
                             "inlays": res["inlays"],
+                            "contours": res["contours"],
+                            "scale_factor": res["scale_factor"],
                             "pose": res["pose"],
                             "ms": res["ms"],
                             "stage_ms": res["stage_ms"],
@@ -170,6 +174,7 @@ def main() -> None:
                 args.index,
                 mode=args.mode,
                 calibration=cam_cfg,
+                fusion=args.fusion, protect_seed=args.protect_seed,
                 mask_hud=args.mask_hud,
                 stage1_weights=args.weights,
                 roi_weights=args.roi_weights,

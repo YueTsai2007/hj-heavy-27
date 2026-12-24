@@ -112,6 +112,18 @@ class CoarseDetector:
         out.sort(key=lambda item: item[0], reverse=True)
         return out
 
+    def retry_partial(self, bgr: np.ndarray, flow: np.ndarray):
+        """One alternative crop with strict motion association after a local miss."""
+        span = max(24., float(np.ptp(flow[:6, 0])))
+        box = clamp_window(bgr.shape, flow[6], 2.1 * span)
+        for score, obs in self._run_yolo(bgr, box, 384, .28):
+            q = fit_planar_hex7(obs, self.hex_xy_mm)
+            if q is None or not verify_station_patch(bgr, q):
+                continue
+            if np.linalg.norm(q[6] - flow[6]) < .10*span and .65 < np.ptp(q[:6,0])/span < 1.30:
+                return obs, score, box, 1
+        return None, 0., box, 1
+
     def detect_frame(
         self,
         bgr: np.ndarray,
