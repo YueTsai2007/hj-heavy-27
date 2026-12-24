@@ -49,7 +49,8 @@ public:
     // Full similarity-crop + optional HUD inpaint + inference + validation pipeline.
     ROIPrediction predict(const cv::Mat& image_bgr, const Pixels& coarse_pts,
                           const Station& station, bool mask_hud = false,
-                          double scale_factor = DEFAULT_SCALE_FACTOR);
+                          double scale_factor = DEFAULT_SCALE_FACTOR,
+                          const cv::Mat& full_hud_mask = cv::Mat());
 };
 
 }  // namespace v5

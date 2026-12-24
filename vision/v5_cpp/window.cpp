@@ -36,7 +36,8 @@ static double intensity(const cv::Mat& im, P p) {
     return (1 - v) * ((1 - u) * a[0] + u * a[1]) + v * ((1 - u) * b[0] + u * b[1]);
 }
 
-int Window::measure(Frame& f, const cv::Mat& gray, int exclude, const cv::Mat& hud_mask) const {
+int Window::measure(Frame& f, const cv::Mat& gray, int exclude, const cv::Mat& hud_mask,
+                    std::set<int>* verified_slots) const {
     cv::Matx33d R;
     cv::Rodrigues(f.seed.r, R);
     const auto eye = -(R.t() * f.seed.t);
@@ -88,13 +89,24 @@ int Window::measure(Frame& f, const cv::Mat& gray, int exclude, const cv::Mat& h
         groups[id].push_back({int(i + 7), n, target});
     }
     int slots = 0;
-    for (auto& group : groups) {
+    for (int id = 0; id < 6; ++id) {
+        auto& group = groups[id];
         if (group.size() >= 6) {
             ++slots;
+            if (verified_slots != nullptr) verified_slots->insert(id + 1);
             f.edges.insert(f.edges.end(), group.begin(), group.end());
         }
     }
     return slots;
+}
+
+std::set<int> Window::measure_slots(const cv::Mat& gray, const Pose& seed,
+                                    const cv::Mat& hud_mask) const {
+    std::set<int> out;
+    if (gray.type() != CV_8UC1 || gray.empty() || seed.t[2] <= 0) return out;
+    Frame f{seed, seed, {}, {}, {}, 0};
+    measure(f, gray, 0, hud_mask, &out);
+    return out;
 }
 
 void Window::track(Frame& f, const cv::Mat& gray) const {

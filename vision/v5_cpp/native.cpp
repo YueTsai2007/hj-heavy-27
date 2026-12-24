@@ -1,14 +1,20 @@
 #include <fstream>
+#include "contour_pose.hpp"
 #include "detector.hpp"
+#include "guard.hpp"
+#include "roi_refiner.hpp"
+#include "stabilizer.hpp"
+#include "translation.hpp"
 #include "utils.hpp"
 #include "window.hpp"
 #include <opencv2/videoio.hpp>
 #include <opencv2/imgproc.hpp>
+#include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <iostream>
 #include <iomanip>
-#include <algorithm>
+#include <iostream>
+#include <memory>
 #include <string>
 
 using namespace v5;
@@ -19,26 +25,33 @@ static cv::Rect crop(cv::Size im, cv::Point2d center, double side) {
             std::clamp(cvRound(center.y - n * .5), 0, im.height - n), n, n};
 }
 
+static cv::Rect roi_bbox(cv::Size im, const Pixels& pts, double pad_mult = 1.75) {
+    const double span = std::max(28.0, hex_span_x(pts));
+    const int pad = int(std::ceil(pad_mult * span));
+    const int cx = int(std::lround(pts[6].x)), cy = int(std::lround(pts[6].y));
+    const int x0 = std::max(0, cx - pad), y0 = std::max(0, cy - pad);
+    const int x1 = std::min(im.width, cx + pad), y1 = std::min(im.height, cy + pad);
+    return {x0, y0, std::max(0, x1 - x0), std::max(0, y1 - y0)};
+}
+
 static void test() {
     // 1. Exposure-invariant contrast checks (HUD ring rejected, dark & bright accepted).
     cv::Mat patch = cv::Mat::zeros(100, 100, CV_8UC3);
     cv::circle(patch, {50, 50}, 25, {40, 200, 210}, 1);
     CV_Assert(!verify_station_contrast(patch, {49.5, 49.5}, 50));
 
-    // Dark camera: inside=12, lights=42 (delta=30, rejected by old hardcoded 55/60).
     cv::Mat dark_patch(100, 100, CV_8UC3, cv::Scalar(12, 12, 12));
     for (int x : {18, 50, 82}) cv::rectangle(dark_patch, {x - 7, x == 50 ? 12 : 27, 14, 10}, {42, 42, 42}, -1);
     CV_Assert(verify_station_contrast(dark_patch, {49.5, 49.5}, 50));
 
-    // Bright camera: inside=120, lights=185.
     cv::Mat bright_patch(100, 100, CV_8UC3, cv::Scalar(120, 120, 120));
     for (int x : {18, 50, 82}) cv::rectangle(bright_patch, {x - 7, x == 50 ? 12 : 27, 14, 10}, {185, 185, 185}, -1);
     CV_Assert(verify_station_contrast(bright_patch, {49.5, 49.5}, 50));
 
     // 2. HUD stroke mask preserves compact cyan-tinted lights, masks long HUD strokes.
     cv::Mat hud_img(200, 200, CV_8UC3, cv::Scalar(15, 15, 15));
-    cv::line(hud_img, {40, 10}, {40, 180}, {220, 220, 20}, 2);  // long vertical HUD stroke
-    cv::rectangle(hud_img, {120, 100, 24, 12}, {220, 220, 180}, -1);  // white-cyan inlay
+    cv::line(hud_img, {40, 10}, {40, 180}, {220, 220, 20}, 2);
+    cv::rectangle(hud_img, {120, 100, 24, 12}, {220, 220, 180}, -1);
     cv::Mat hmask = hud_cyan_mask(hud_img);
     CV_Assert(hmask.at<uchar>(90, 40) > 0);
     CV_Assert(hmask.at<uchar>(106, 132) == 0);
@@ -83,13 +96,12 @@ static void test() {
     for (const auto& poly : polys) {
         std::vector<cv::Point> pts;
         for (const auto& p : poly) pts.emplace_back(cvRound(p.x), cvRound(p.y));
-        cv::fillConvexPoly(dark_im, pts, cv::Scalar(34));  // peak=34 < old hardcoded 48!
+        cv::fillConvexPoly(dark_im, pts, cv::Scalar(34));
     }
     Window win(st, cam);
     auto r_dark = win.step(dark_im, pose, 0, cv::Mat(), 5, 2, 14);
     CV_Assert(r_dark.slots >= 3 && r_dark.refined);
 
-    // Mask out all pixels -> Window must reject.
     cv::Mat all_hud(480, 640, CV_8UC1, cv::Scalar(255));
     auto r_hud = win.step(dark_im, pose, 0, all_hud, 5, 2, 14);
     CV_Assert(r_hud.slots == 0 && !r_hud.refined);
@@ -100,13 +112,22 @@ int main(int argc, char** argv) try {
         test();
         return 0;
     }
-    if (argc < 5) throw std::runtime_error("v5_native geometry.json station.onnx video.mp4 camera.txt|--approx [--mask-hud] [--threads N] [--ep cpu|cuda|tensorrt]");
-    bool mask_hud = false;
+    if (argc < 5) {
+        throw std::runtime_error(
+            "v5_native geometry.json station.onnx video.mp4 camera.txt|--approx "
+            "[--roi roi_refiner.onnx] [--plus] [--mask-hud] [--no-stabilize] [--no-translation] "
+            "[--threads N] [--ep cpu|cuda|tensorrt]");
+    }
+    bool mask_hud = false, use_plus = false, use_stab = true, use_trans = true;
     int threads = 1;
-    std::string ep = "cpu";
+    std::string ep = "cpu", roi_path;
     for (int i = 5; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--mask-hud") mask_hud = true;
+        else if (arg == "--plus") use_plus = true;
+        else if (arg == "--no-stabilize") use_stab = false;
+        else if (arg == "--no-translation") use_trans = false;
+        else if (arg == "--roi" && i + 1 < argc) roi_path = argv[++i];
         else if (arg == "--threads" && i + 1 < argc) threads = std::stoi(argv[++i]);
         else if (arg == "--ep" && i + 1 < argc) ep = argv[++i];
         else throw std::runtime_error("Unknown option: " + arg);
@@ -115,6 +136,10 @@ int main(int argc, char** argv) try {
     cv::setNumThreads(1);
     Station station(argv[1]);
     Detector net(argv[2], threads, ep);
+    std::unique_ptr<ROIRefiner> roi_net;
+    if (!roi_path.empty()) {
+        roi_net = std::make_unique<ROIRefiner>(roi_path, threads, ep);
+    }
     cv::VideoCapture cap(argv[3]);
     cv::Mat image, gray;
     if (!cap.read(image)) throw std::runtime_error("Cannot read video");
@@ -130,10 +155,19 @@ int main(int argc, char** argv) try {
         for (double& d : c.distortion.val)
             if (!(file >> d)) throw std::runtime_error("Invalid distortion");
     }
+
     Window win(station, c);
+    EvidenceGate gate;
+    Stabilizer stabilizer(station, c);
+    TranslationFit tfit(station, c);
+    cv::Mat hud_full = cv::Mat::zeros(h, w, CV_8UC1);
+    cv::Rect last_hud_rect;
+
     std::optional<Pose> prev;
+    std::optional<Pose> continuity_pose;
     Pixels prior;
     int frame = 0, miss = 0, search = 0;
+    const int hud_len = std::max(25, int(std::min(w, h) * 0.08) | 1);
     std::cout << std::setprecision(12);
     do {
         const auto start = std::chrono::steady_clock::now();
@@ -143,61 +177,165 @@ int main(int argc, char** argv) try {
         if (local) {
             roi = crop(image.size(), prior[6], span * (miss == 0 ? 2.9 : miss % 2 ? 2.1 : 3.6));
         } else {
+            // Check full-frame first (now exact thanks to fixed non-square letterbox decode).
             constexpr double tiles[][3] = {
-                {.5, .5, .46}, {.5, .5, 1.}, {.26, .48, .46}, {.74, .48, .46},
-                {.5, .25, .46}, {.5, .75, .46}, {.30, .5, 1.}, {.70, .5, 1.},
-                {.5, .5, .32}, {.5, .5, .68}, {.5, .5, 0.}};
+                {.5, .5, 0.}, {.5, .5, .46}, {.26, .48, .46}, {.74, .48, .46},
+                {.5, .25, .46}, {.5, .75, .46}, {.5, .5, 1.}, {.30, .5, 1.},
+                {.70, .5, 1.}, {.5, .5, .32}, {.5, .5, .68}};
             const auto& t = tiles[search++ % 11];
             roi = t[2] ? crop(image.size(), {w * t[0], h * t[1]}, h * t[2]) : cv::Rect(0, 0, w, h);
         }
         auto hits = net.run(image, roi, local ? .28f : .45f);
         auto detected = std::chrono::steady_clock::now();
+
         std::optional<Result> result;
-        double score = 0;
+        std::optional<Pose> final_pose;
+        double score = 0.0;
+        bool had_gray = false;
+        std::string track_state = "LOST";
+
         for (auto& hit : hits) {
-            const auto& p = hit.points;
-            double size = cv::norm(p[3] - p[0]);
-            if (size < 20 || size > 1.5 * h || !p[6].inside(cv::Rect2d(0, 0, w, h))) continue;
-            if (local && (cv::norm(p[6] - prior[6]) > .65 * span || size < .58 * span || size > 1.65 * span)) continue;
-            if (!verify_station_contrast(image, p[6], size)) continue;
-            auto pose = station.solve(c, p, prev);
+            const auto& raw_p = hit.points;
+            double size = cv::norm(raw_p[3] - raw_p[0]);
+            if (size < 20 || size > 1.5 * h || !raw_p[6].inside(cv::Rect2d(0, 0, w, h))) continue;
+            if (local && (cv::norm(raw_p[6] - prior[6]) > .65 * span || size < .58 * span || size > 1.65 * span)) continue;
+            if (!verify_station_contrast(image, raw_p[6], size)) continue;
+
+            // Optional ROI-scoped HUD cyan stroke mask (avoids scanning full 1280x592 image).
+            cv::Mat hud_arg;
+            if (mask_hud) {
+                if (last_hud_rect.area() > 0) hud_full(last_hud_rect).setTo(0);
+                cv::Rect hbox = roi_bbox(image.size(), raw_p, 1.75);
+                if (hbox.area() > 0) {
+                    hud_cyan_mask(image(hbox), hud_len).copyTo(hud_full(hbox));
+                    last_hud_rect = hbox;
+                    hud_arg = hud_full;
+                } else {
+                    last_hud_rect = {};
+                }
+            }
+
+            // Stage-2 ROIRefinerNet (optional via --roi).
+            Pixels seed_pts = raw_p;
+            ROIPrediction roi_pred;
+            bool has_roi = false;
+            if (roi_net) {
+                roi_pred = roi_net->predict(image, raw_p, station, mask_hud, 2.75, hud_arg);
+                has_roi = true;
+                if (roi_pred.kp_valid) {
+                    const double scale_ratio = hex_span_x(roi_pred.validated_points) / std::max(20.0, hex_span_x(raw_p));
+                    if (!approx || scale_ratio < 1.12) {
+                        seed_pts = roi_pred.validated_points;
+                    }
+                }
+            }
+
+            // Initial 3D pose with non-coplanar 3D inlay IPPE disambiguation when available.
+            const std::optional<Pose> solve_hint = prev ? prev : continuity_pose;
+            std::optional<Pose> pose = has_roi
+                ? solve_with_inlays(station, c, seed_pts, roi_pred.inlays, solve_hint)
+                : station.solve(c, seed_pts, solve_hint);
             if (!pose) continue;
-            cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
-            cv::Mat hud = mask_hud ? hud_cyan_mask(image) : cv::Mat();
+
+            // Extract visible inlay contours (Guided) and optionally refine 6-DoF silhouette pose.
+            std::map<int, Pixels> contours;
+            if (has_roi || use_plus) {
+                contours = extract_inlay_contours(
+                    image, station, c, *pose, hud_arg, has_roi ? &roi_pred.inlays : nullptr);
+                if (contours.size() >= 4) {
+                    auto cfit = fit_contour_pose(station, c, contours, *pose, hex_span_x(seed_pts));
+                    if (cfit.has_value()) pose = cfit;
+                }
+            }
+
+            // Optional V5 Plus EvidenceGate with dynamic window cap (1/3/5).
+            int max_win = 5;
+            if (use_plus) {
+                std::set<int> hits_set = supported_slots(seed_pts, contours);
+                if (has_roi && hits_set.size() < 2) {
+                    auto net_hits = supported_slots_from_centers(seed_pts, roi_pred.inlays, 0.38);
+                    hits_set.insert(net_hits.begin(), net_hits.end());
+                }
+                if (hits_set.size() < 2) {
+                    if (!had_gray) {
+                        cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
+                        had_gray = true;
+                    }
+                    auto edge_hits = win.measure_slots(gray, *pose, hud_arg);
+                    hits_set.insert(edge_hits.begin(), edge_hits.end());
+                }
+                auto dec = gate.check(true, true, seed_pts, hits_set);
+                if (!dec.confirmed) continue;
+                max_win = std::max(1, dec.window_limit);
+            }
+
+            if (!had_gray) {
+                cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
+                had_gray = true;
+            }
             const int min_slots = prev ? 2 : 3;
-            const int min_samples = prev ? 14 : 26;
-            auto r = win.step(gray, *pose, 0, hud, 5, min_slots, min_samples);
+            const int min_samples = prev ? 14 : (has_roi ? 20 : 26);
+            auto r = win.step(gray, *pose, 0, hud_arg, max_win, min_slots, min_samples);
             if ((r.slots < 2 || r.samples < 14) && prev) {
                 win.reset();
                 auto alternative = *pose;
                 alternative.r = prev->r;
-                if (cv::norm(station.project(c, alternative), p) / std::sqrt(7.) < .07 * size)
-                    r = win.step(gray, alternative, 0, hud, 5, 2, 14);
+                if (cv::norm(station.project(c, alternative), seed_pts) / std::sqrt(7.) < .07 * size)
+                    r = win.step(gray, alternative, 0, hud_arg, max_win, 2, 14);
             }
-            if (r.slots < min_slots || r.samples < min_samples) {
+            // In --roi mode with strong 3D inlay/contour support, accept pose even if edge window fell back.
+            const bool strong_roi_support = has_roi && (roi_pred.inlays.size() >= 4 || contours.size() >= 4);
+            if (!strong_roi_support && (r.slots < min_slots || r.samples < min_samples)) {
                 win.reset();
                 continue;
             }
+
+            final_pose = r.refined ? r.pose : *pose;
+            track_state = prev ? "TRACK" : "INIT";
+            if (use_plus) {
+                if (use_stab) {
+                    stabilizer.update(gray, true, track_state, final_pose);
+                }
+                if (use_trans) {
+                    tfit.update(gray, true, final_pose, hud_arg);
+                }
+            }
+
             score = hit.score;
             result = r;
-            prev = r.pose;
-            prior = station.project(c, *prev);
+            prev = final_pose;
+            continuity_pose = final_pose;
+            prior = station.project(c, *final_pose);
             miss = 0;
             break;
         }
+
         if (!result) {
             win.reset();
+            if (use_plus) {
+                gate.reset();
+                if (!had_gray) cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
+                std::optional<Pose> none;
+                if (use_stab && !prior.empty() && miss < 3) {
+                    stabilizer.update(gray, false, "COAST", none);
+                } else {
+                    stabilizer.reset();
+                }
+                tfit.reset();
+            }
             prev.reset();
-            if (++miss >= 6) prior.clear();
+            if (++miss >= 4) continuity_pose.reset();
+            if (miss >= 6) prior.clear();
         }
+
         const auto end = std::chrono::steady_clock::now();
         std::cout << frame++ << ' ' << std::chrono::duration<double, std::milli>(end - start).count()
                   << ' ' << std::chrono::duration<double, std::milli>(detected - start).count()
                   << ' ' << approx << ' ' << local << ' ' << hits.size() << ' ' << score;
-        if (result) {
+        if (result && final_pose.has_value()) {
             std::cout << ' ' << result->slots << ' ' << result->frames;
-            for (double v : prev->t.val) std::cout << ' ' << v;
-            for (double v : prev->r.val) std::cout << ' ' << v;
+            for (double v : final_pose->t.val) std::cout << ' ' << v;
+            for (double v : final_pose->r.val) std::cout << ' ' << v;
         }
         std::cout << '\n';
     } while (cap.read(image));

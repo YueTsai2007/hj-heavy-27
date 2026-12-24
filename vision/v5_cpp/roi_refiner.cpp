@@ -148,7 +148,8 @@ std::vector<float> ROIRefiner::run_raw(const cv::Mat& roi_bgr, Pixels& kp_roi_ou
 }
 
 ROIPrediction ROIRefiner::predict(const cv::Mat& image_bgr, const Pixels& coarse_pts,
-                                  const Station& station, bool mask_hud, double scale_factor) {
+                                  const Station& station, bool mask_hud,
+                                  double scale_factor, const cv::Mat& full_hud_mask) {
     ROIPrediction pred;
     if (coarse_pts.size() != 7 || image_bgr.empty()) return pred;
 
@@ -157,7 +158,13 @@ ROIPrediction ROIRefiner::predict(const cv::Mat& image_bgr, const Pixels& coarse
     cv::warpAffine(image_bgr, roi_bgr, pred.M_img_to_roi, {ROI_SIZE, ROI_SIZE},
                    cv::INTER_LINEAR, cv::BORDER_REPLICATE);
     if (mask_hud) {
-        cv::Mat strokes = hud_cyan_mask(roi_bgr);
+        cv::Mat strokes;
+        if (!full_hud_mask.empty() && full_hud_mask.size() == image_bgr.size()) {
+            cv::warpAffine(full_hud_mask, strokes, pred.M_img_to_roi, {ROI_SIZE, ROI_SIZE},
+                           cv::INTER_NEAREST, cv::BORDER_CONSTANT, cv::Scalar(0));
+        } else {
+            strokes = hud_cyan_mask(roi_bgr);
+        }
         if (cv::countNonZero(strokes) > 0) {
             cv::Mat clean;
             cv::inpaint(roi_bgr, strokes, clean, 2.0, cv::INPAINT_TELEA);
@@ -244,7 +251,7 @@ ROIPrediction ROIRefiner::predict(const cv::Mat& image_bgr, const Pixels& coarse
         int gx = std::clamp(int(std::lround(c_grid.x)), 0, OUT_SIZE - 1);
         int gy = std::clamp(int(std::lround(c_grid.y)), 0, OUT_SIZE - 1);
         const bool mask_ok = pred.hex_prob.at<float>(gy, gx) >= 0.30f;
-        if (ratio > 0.78 && ratio < 1.28 && shift < 0.35 * cw && mask_ok) {
+        if (ratio > 0.82 && ratio < 1.18 && shift < 0.28 * cw && mask_ok) {
             pred.validated_points = std::move(fit);
             pred.kp_valid = true;
         }

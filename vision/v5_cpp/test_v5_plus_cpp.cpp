@@ -1,0 +1,134 @@
+#include "guard.hpp"
+#include "stabilizer.hpp"
+#include "station.hpp"
+#include "translation.hpp"
+#include <opencv2/imgproc.hpp>
+#include <cmath>
+#include <iostream>
+#include <random>
+#include <stdexcept>
+#include <string>
+
+using namespace v5;
+
+static void check(bool cond, const char* msg) {
+    if (!cond) throw std::runtime_error(std::string("FAIL: ") + msg);
+}
+
+static void draw_station(cv::Mat& img, const Station& st, const Camera& cam, const Pose& pose) {
+    img.setTo(cv::Scalar(18));
+    auto keys = st.project(cam, pose);
+    std::vector<cv::Point> hex;
+    for (int i = 0; i < 6; ++i) hex.emplace_back(cvRound(keys[i].x), cvRound(keys[i].y));
+    cv::fillConvexPoly(img, hex, cv::Scalar(10));
+    // Outer textured bevel markers so ring-LK has rich features.
+    for (int k = 0; k < 12; ++k) {
+        double a = k * CV_PI / 6.0;
+        cv::Point2d q = keys[6] + cv::Point2d(std::cos(a), std::sin(a)) * (0.72 * cv::norm(keys[3] - keys[0]));
+        cv::circle(img, {cvRound(q.x), cvRound(q.y)}, 4, cv::Scalar(140), -1);
+    }
+    auto polys = st.contours(cam, pose);
+    for (const auto& poly : polys) {
+        std::vector<cv::Point> pts;
+        for (const auto& p : poly) pts.emplace_back(cvRound(p.x), cvRound(p.y));
+        cv::fillConvexPoly(img, pts, cv::Scalar(225));
+    }
+}
+
+static void test_guard(const Station& st) {
+    Camera cam{{900, 0, 320, 0, 900, 240, 0, 0, 1}, {}};
+    Pose pose{{0, 0, 800}, {3.1415926535, 0, 0}, 0};
+    auto keys = st.project(cam, pose);
+    auto polys = st.contours(cam, pose);
+
+    std::map<int, Pixels> all_c, one_c, bad_c;
+    for (int i = 0; i < 6; ++i) all_c[i + 1] = polys[i];
+    one_c[1] = polys[0];
+    // Shifted far away outside slot 1 sector.
+    Pixels far = polys[0];
+    for (auto& p : far) p += cv::Point2d(180, 180);
+    bad_c[1] = far;
+
+    EvidenceGate gate;
+    auto d0 = gate.check(true, true, keys, all_c);
+    check(d0.confirmed && d0.slots == 6 && d0.window_limit == 5, "Expected 6 slots & window 5");
+    auto d_bad = gate.check(true, true, keys, bad_c);
+    check(!d_bad.confirmed && d_bad.reason == "no_support", "Expected rejection of out-of-sector contour");
+    // Single slot without prior must be rejected.
+    auto d_weak0 = gate.check(true, true, keys, one_c);
+    check(!d_weak0.confirmed && d_weak0.reason == "weak", "Single slot without history must fail");
+    // Single slot hold up to 3 frames after solid support.
+    check(gate.check(true, true, keys, all_c).confirmed, "Re-lock with 6 slots");
+    for (int h = 0; h < 3; ++h) {
+        auto dh = gate.check(true, true, keys, one_c);
+        check(dh.confirmed && dh.reason == "hold" && dh.window_limit == 3, "Expected single-slot hold");
+    }
+    auto d_exp = gate.check(true, true, keys, one_c);
+    check(!d_exp.confirmed && d_exp.reason == "weak", "Hold must expire after 3 frames");
+    std::cout << "EvidenceGate OK\n";
+}
+
+static void test_stabilizer(const Station& st) {
+    Camera cam{{900, 0, 320, 0, 900, 240, 0, 0, 1}, {}};
+    Stabilizer stab(st, cam);
+    std::mt19937 rng(42);
+    std::normal_distribution<double> jit(0.0, 4.0);
+    cv::Mat frame(480, 640, CV_8UC1);
+    std::vector<double> raw_x, stab_x;
+
+    for (int i = 0; i < 12; ++i) {
+        Pose truth{{10.0 + 1.5 * i, -5.0, 750.0}, {3.10, 0.05, -0.04}, 0.0};
+        draw_station(frame, st, cam, truth);
+        Pose noisy{{truth.t[0] + jit(rng), truth.t[1] + jit(rng), truth.t[2]}, truth.r, 0.5};
+        std::optional<Pose> p = noisy;
+        auto s = stab.update(frame, true, "TRACK", p);
+        raw_x.push_back(noisy.t[0] - truth.t[0]);
+        stab_x.push_back(p->t[0] - truth.t[0]);
+        if (i >= 2) check(s.stabilized, "Expected stabilizer active on tracked textured station");
+    }
+    auto rms = [](const std::vector<double>& v) {
+        double s = 0;
+        for (size_t i = 2; i < v.size(); ++i) s += v[i] * v[i];
+        return std::sqrt(s / double(v.size() - 2));
+    };
+    double r_raw = rms(raw_x), r_stab = rms(stab_x);
+    std::cout << "Stabilizer RMS tx err: raw=" << r_raw << " mm -> stab=" << r_stab << " mm\n";
+    check(r_stab < r_raw, "Stabilizer should reduce lateral jitter RMS");
+
+    // Coast prediction for 2 frames while LOST/COAST.
+    std::optional<Pose> empty_pose;
+    auto pred1 = stab.update(frame, false, "COAST", empty_pose);
+    check(pred1.prediction.has_value(), "Expected coast prediction frame 1");
+    std::cout << "Stabilizer OK\n";
+}
+
+static void test_translation_fit(const Station& st) {
+    Camera cam{{900, 0, 320, 0, 900, 240, 0, 0, 1}, {}};
+    TranslationFit tfit(st, cam);
+    Pose truth{{5.0, -8.0, 680.0}, {3.08, 0.10, -0.08}, 0.0};
+    cv::Mat frame(480, 640, CV_8UC1);
+    draw_station(frame, st, cam, truth);
+
+    // Offset initial translation by ~2 mm laterally (within 3 px gate).
+    Pose shifted{{truth.t[0] + 1.8, truth.t[1] - 1.5, truth.t[2]}, truth.r, 0.5};
+    double err_before = cv::norm(cv::Point2d(shifted.t[0] - truth.t[0], shifted.t[1] - truth.t[1]));
+    std::optional<Pose> p = shifted;
+    bool used = tfit.update(frame, true, p);
+    double err_after = cv::norm(cv::Point2d(p->t[0] - truth.t[0], p->t[1] - truth.t[1]));
+    std::cout << "TranslationFit: used=" << used << " xy_err " << err_before << " -> " << err_after << " mm\n";
+    check(used && err_after < err_before, "TranslationFit should reduce lateral offset");
+    std::cout << "TranslationFit OK\n";
+}
+
+int main(int argc, char** argv) try {
+    if (argc < 2) throw std::runtime_error("test_v5_plus_cpp geometry.json");
+    Station st(argv[1]);
+    test_guard(st);
+    test_stabilizer(st);
+    test_translation_fit(st);
+    std::cout << "test_v5_plus_cpp OK\n";
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

@@ -6,7 +6,7 @@ namespace v5 {
 
 // High-chroma cyan broadcast HUD stroke mask matching vision/v4/roi_net.py.
 // Keeps only long horizontal/vertical strokes so cyan-lit white inlays are preserved.
-cv::Mat hud_cyan_mask(const cv::Mat& bgr);
+cv::Mat hud_cyan_mask(const cv::Mat& bgr, int min_length = 0);
 
 // Exposure-invariant relative-contrast verification matching vision/v4/detector.py.
 // Rejects thin HUD rings and flat false positives across dark and bright cameras.

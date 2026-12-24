@@ -1,53 +1,116 @@
-# V5 C++ 原生单目回放
+# V5 C++ 原生单目回放与 M1–M3 增强
 
-v5_native 直接解码原始视频。每帧一次 YOLO26n-Pose 推理，输入为全图、分区或上一帧关联的正方形区域，按比例缩放补灰后转成 RGB CHW float32。检查暗面板与上方、两侧亮区的对比度。首次锁定或丢失后重新锁定需至少三槽，连续跟踪需至少两槽，且均需至少 14 个边缘采样支持。短时失配只保留搜索区域，不输出预测位姿。使用上一帧方向重试时仍需重新验证投影与嵌条。
+`v5_native` 直接解码原始视频并执行完整原生 C++ 推理管线：
+- **M1（基础修复与适配）**：修复非正方形全图 letterbox 逆映射偏移 bug（`origin = roi.tl() - pad / scale`），增加曝光自适应局部对比度校验与窗内嵌条边缘阈值，提供按全帧尺度计算并限定在 ROI 内的青色播报 HUD 掩码（`--mask-hud`），以及统一首帧/跟踪窗内阈值（`3/20..26` vs `2/14`）。
+- **M2（Stage-2 ROI ONNX + Guided 轮廓）**：接入轻量化 `ROIRefinerNet` ONNX（`192×192` **BGR** `x/255 - 0.5` -> `14×48×48`，DSNT 亚像素关键点 + 6 槽位掩码质心 + 平面单应与尺度一致性校验），以及 `trace_inlay` Guided 轮廓提取、`fit_contour_pose` 解析 shoelace 剪影 6-DoF 拟合与非共面 3D 嵌条 IPPE 分支消歧（`solve_with_inlays`）。
+- **M3（V5 Plus 稳姿与翻译微调）**：移植 `EvidenceGate`（支持轮廓/ROI 中心/边缘槽位多级证据与 1/3/5 动态窗长，单槽保持 <= 3 帧）、`Stabilizer`（0.75–1.68× 环带双向 PyrLK 仿射稳姿与 3 帧失锁外推）、`TranslationFit`（固定旋转 3-DoF Cauchy IRLS 亚像素平移精修）。支持 Linux CPU 多线程及可选 `cuda` / `tensorrt` ExecutionProvider（`--ep`，无对应库时自动回退 CPU）。
 
-## 构建
+短时失配保留 `continuity_pose` 供最多 3 帧内 IPPE 分支连续性提示（不向输出注入未确认预测位姿）。
 
-准备 OpenCV 4（core、imgproc、calib3d、video、videoio）、C++17、CMake 3.16+ 和 [ONNX Runtime 1.22.0 C++ SDK](https://github.com/microsoft/onnxruntime/releases/tag/v1.22.0)。ONNXRUNTIME_ROOT 指向解压后含 include 和 lib 的目录。未设置时仍可构建前两个程序。
+## 构建与模型导出
+
+准备 OpenCV 4（`core`、`imgproc`、`imgcodecs`、`calib3d`、`video`、`videoio`、`photo`）、C++17、CMake 3.16+ 和 [ONNX Runtime 1.22.0 C++ SDK](https://github.com/microsoft/onnxruntime/releases/tag/v1.22.0)。`ONNXRUNTIME_ROOT` 指向解压后含 `include` 和 `lib` 的目录。未设置时仍可构建纯几何与 V5 Plus 单元测试。
 
 ```bash
-cmake -S vision/v5_cpp -B build/native -DCMAKE_BUILD_TYPE=Release -DONNXRUNTIME_ROOT=/path/to/onnxruntime
-cmake --build build/native --config Release -j2
-ctest --test-dir build/native -C Release --output-on-failure
+cmake -S vision/v5_cpp -B /tmp/v5_cpp_build -DCMAKE_BUILD_TYPE=Release -DONNXRUNTIME_ROOT=/path/to/onnxruntime
+cmake --build /tmp/v5_cpp_build --config Release -j4
+ctest --test-dir /tmp/v5_cpp_build -C Release --output-on-failure
 ```
 
-Windows 示例（使用 x64 SDK 和同架构的 OpenCV）
+共 5 项 CTest：
+- `geometry`：六边形 PnP/IPPE 与退化输入自检；
+- `window`：亚像素嵌条滑窗自检；
+- `v5_plus_cpp`：`EvidenceGate`、`Stabilizer`、`TranslationFit` 单元测试；
+- `decode`：非正方形 `1280×592` letterbox 往返误差、暗/亮曝光对比度、HUD 掩码及暗光 `Window::step` 自检；
+- `roi_contour`：轮廓提取、剪影 6-DoF 恢复、18/18 3D 嵌条 IPPE 消歧及可选 `ROIRefinerNet` PyTorch-vs-C++ 对齐测试。
+
+Windows 示例（使用 x64 SDK 和同架构 OpenCV）：
 
 ```powershell
 cmake -S vision/v5_cpp -B build/native -A x64 -DOpenCV_DIR=C:/opencv/build -DONNXRUNTIME_ROOT=C:/onnxruntime
 cmake --build build/native --config Release
 Copy-Item C:/onnxruntime/lib/onnxruntime.dll build/native/Release/
-# 将 OpenCV 的 bin 目录加入 PATH 后执行
 ctest --test-dir build/native -C Release --output-on-failure
 build/native/Release/v5_native.exe vision/v4/station_geometry.json station.onnx input.mp4 --approx > run.txt
 ```
 
-下列命令均在仓库或下载包根目录运行。下载包自带 station.onnx。GitHub 版从仓库的 vision/fusion/best.pt 导出，需原有 PyTorch 环境及 ultralytics 8.4.234、onnx 1.17。只使用受信任的权重。
+下列命令均在仓库根目录运行。模型建议保存在仓库外（例如 `~/.cache/v5_cpp_models/`）：
 
 ```bash
-python vision/v5_cpp/export_pose.py --out station.onnx
-build/native/v5_native vision/v4/station_geometry.json station.onnx input.mp4 --approx > run.txt
+# Stage-1 YOLO26n-Pose（vision/fusion/best.pt，SHA256 c1a05d8737...）
+python vision/v5_cpp/export_pose.py --out ~/.cache/v5_cpp_models/station.onnx
+# Stage-2 ROIRefinerNet（vision/v4/weights/roi_refiner.pt，Epoch 20，纯仿真训练）
+python vision/v5_cpp/export_roi.py --out ~/.cache/v5_cpp_models/roi_refiner.onnx
+
+# 运行完整 M3 管线（示例使用 2 线程 CPU）
+/tmp/v5_cpp_build/v5_native vision/v4/station_geometry.json ~/.cache/v5_cpp_models/station.onnx \
+    vision/fusion/benchmark.mp4 --approx \
+    --roi ~/.cache/v5_cpp_models/roi_refiner.onnx \
+    --plus --mask-hud --threads 2 > run.txt
+
 python vision/v5_cpp/native_stats.py run.txt
 python vision/v5_cpp/native_preview.py input.mp4 run.txt overlay.mp4
 ```
 
-原生回放无需 Python。可选统计需要 numpy，叠图另需 Python OpenCV 和 ffmpeg。Windows PowerShell 5.1 请用 cmd 重定向或 Out-File -Encoding ascii，以免日志变为 UTF-16。
+原生回放无需 Python。统计脚本需要 numpy，叠图预览另需 Python OpenCV 与 ffmpeg。Windows PowerShell 5.1 请使用 cmd 重定向或 `Out-File -Encoding ascii`，以免日志变为 UTF-16。
 
 ## 参数与输出
 
-模型为单类七关键点，输入 [1,3,S,S]，输出 [1,26,N]，无内置 NMS。关键点依次为左、左上、右上、右、右下、左下、中央。其他导出格式需调整解码。此版本默认使用 CPU，未启用 TensorRT。
+`v5_native geometry.json station.onnx video.mp4 camera.txt|--approx [options]`：
+- `--roi path`：启用 Stage-2 `ROIRefinerNet` ONNX（`[1,3,192,192]` BGR float32 `x/255-0.5` -> `[1,14,48,48]`）+ Guided 轮廓 + 3D 嵌条 IPPE 消歧；
+- `--plus`：启用 V5 Plus `EvidenceGate`、`Stabilizer`、`TranslationFit`（无 `--roi` 时仍使用轮廓与边缘槽位证据）；
+- `--mask-hud`：在检测 ROI 内按全帧尺度计算高饱和青色 HUD 笔画掩码并仿射裁剪复用至 `ROIRefiner` 修复与边缘/轮廓过滤；
+- `--no-stabilize`：关闭 `Stabilizer` 2D 环带光流稳姿（在已知标定内参且连续高速 3D 旋转/逼近时可避免 2D 相似假设滞后）；
+- `--no-translation`：关闭 `TranslationFit` 固定旋转 3-DoF 亚像素平移微调；
+- `--threads N`：设置 ONNX Runtime CPU 线程数（默认 `1`；在 4 vCPU Linux 环境实测 `2` 线程性价比最高）；
+- `--ep cpu|cuda|tensorrt`：选择 ExecutionProvider（Linux 支持可选 CUDA / TensorRT，未编译对应 EP 时打印警告并自动回退 CPU）。
 
-实机标定后将 --approx 替换为 camera.txt，预览命令追加 --camera camera.txt。参数按空格分隔，顺序为 width height fx fy cx cy k1 k2 p1 p2 k3，分辨率须与视频相符。--approx 使用图宽的 0.9 倍作为焦距、中心主点和零畸变，只适用于图像检查。请勿将回放结果直接用于底盘闭环。
+Stage-1 模型为单类七关键点，输入 `[1,3,S,S]`，输出 `[1,26,N]`，无内置 NMS。关键点依次为左、左上、右上、右、右下、左下、中央。
 
-每帧一行，空格分隔。从 0 起的帧号、总处理毫秒、检测毫秒、是否临时内参、是否局部搜索、候选数、通过检查的分数。无解时分数为 0，只有七列。通过时追加支持槽数、窗口长度、tx ty tz（毫米）、rx ry rz（Rodrigues 弧度）。窗口长度为 0 表示仅采用经验证的 PnP。耗时不含解码、文件写入、视频绘制或模型初始化。叠图中黄色为投影嵌条，绿色为六边形与中心。暗块也会显示模型投影。
+实机标定后将 `--approx` 替换为 `camera.txt`（预览命令追加 `--camera camera.txt`）。文件按空格分隔，顺序为 `width height fx fy cx cy k1 k2 p1 p2 k3`，分辨率须与视频相符。`--approx` 使用图宽的 0.9 倍作为焦距、中心主点和零畸变，仅用于图像检查；**请勿将 `--approx` 回放结果直接用于底盘闭环控制。**
 
-当前未移植 Python Guided 的第二级 ROI 网络、完整遮挡建模和 Plus 末端滤波。实拍回放只反映当前实现的输出与耗时，不代表准确率。参考日志可用 native_stats.py --reference review f9e.txt 09d.txt 对比，旧标注不作为真值。
+stdout 保持向后兼容，每帧一行，空格分隔：
+- 无解（7 列）：`frame total_ms det_ms approx local hits score`（`score=0`）
+- 有解（15 列）：追加 `slots window tx ty tz rx ry rz`（平移毫米，Rodrigues 弧度；`window=0` 表示未进入多帧窗优化，直接使用经验证的 PnP/ROI/轮廓位姿）。
 
-导出一致性检查可选安装 onnxruntime 1.22.0，使用 python vision/v5_cpp/check_export.py station.onnx crop1.png crop2.png 对照 PyTorch。输入应为正方形目标裁剪。发布包使用的 best.pt 的 SHA256 为 c1a05d8737f561ab4860cb0f666eaa864238896763dad4341fca25d783013c43。
+耗时不含视频解码、文件写入、绘图及模型初始化。
 
-## 本次实拍回归
+## 导出对齐与回归实测
 
-Linux x64、ONNX Runtime 1.22 CPU 单线程、OpenCV 4.10、320 输入。以原始视频运行 --approx，不向检测器提供旧日志。f9e 共 603 帧，输出 218 帧位姿，其中 127 帧进入窗口求解。09d 共 3710 帧，输出 1380 帧位姿，其中 773 帧进入窗口求解。已知 12 帧错误均未输出。两段全帧处理耗时中位数分别为 28.71 和 26.62 ms，P95 分别为 47.56 和 57.52 ms。测试期间有其他任务共享 CPU。未验证 Windows 或 GPU 性能。
+测试环境：Linux x64（4 vCPU）、ONNX Runtime 1.22.0 CPU、OpenCV 4.6.0、Release 构建。
 
-相比缓存 Python Stable，第一段共有 216 帧同时确认，第二段共有 1380 帧。只取连续三帧均确认的共同样本，中心二阶差分模长中位数分别由 4.08 增至 4.86、由 0.36 增至 1.46 px/frame²。该指标包含真实运动。第二段仍有明显抖动，第一段贴近时可见偏移。两段都用于调参，不能推断泛化精度。下一步优先补齐 ROI 网络和光流稳姿，未标定前仅用于回放。
+### 1. ONNX 与 PyTorch 数值对齐
+- Stage-1 `station.onnx`（`9.9 MB`）：最大关键点偏差 `4.58e-5 px`（vs PyTorch）。
+- Stage-2 `roi_refiner.onnx`（`543 KB`）：`test_roi_contour` 在 `benchmark.mp4[36]` 实测 `max_kp_diff = 1.81e-5 px`、`max_prob_diff = 2.85e-6`。
+- 合成几何自检：轮廓恢复 `t: 11.18 -> 0.503 mm`、`r: 1.39° -> 0.433°`（`6/6` 轮廓），3D 嵌条 IPPE 消歧 `18/18`。
+
+### 2. 实拍测试视频（`--approx`，对比 `vision/fusion/reference.json`）
+
+| 版本 / 配置 | 视频 | 输出帧 | 窗优化帧 | 帧范围 | `p50` ms (`det`) | `excl 0,96` 中心/外角 (px) | `dw` 中位 (px) | `center d2` med/p95 |
+| --- | --- | ---: | ---: | :---: | ---: | :---: | ---: | :---: |
+| M0 基线 (`d6ea4eee`, `t=1`) | `benchmark.mp4` | 83/108 | 54 | `[15..107]` | 43.6 (38.3) | 13.79 / 13.96 (`p95` 16.92) | -6.45 | 3.704 / 13.64 |
+| M1 修复 (`8ebfffb1`, `t=1`) | `benchmark.mp4` | 92/108 | 79 | `[15..107]` | 56.3 (37.8) | 14.81 / 14.27 (`p95` 16.73) | -7.90 | 4.442 / 15.17 |
+| M3 `--plus --mask-hud` (`t=2`) | `benchmark.mp4` | 75/108 | 66 | `[15..89]` | 37.4 (24.1) | 12.93 / 13.11 (`p95` 16.36) | -7.77 | 2.999 / 15.12 |
+| **M3 完整 (`--roi --plus --mask-hud`, `t=1`)** | `benchmark.mp4` | **91/108** | **77** | **`[15..107]`** | 68.5 (37.9) | **13.56 / 13.75 (`p95` 16.35)** | **-4.47** | **2.606 / 12.75** |
+| **M3 完整 (`--roi --plus --mask-hud`, `t=2`)** | `benchmark.mp4` | **91/108** | **77** | **`[15..107]`** | **49.9 (23.4)** | **13.56 / 13.75 (`p95` 16.35)** | **-4.47** | **2.606 / 12.75** |
+| M3 完整 (`t=2`) | `sample.mp4` | 19/20 | 15 | `[1..19]` | 46.8 (23.4) | — | — | — |
+| M3 完整 (`t=1` / `t=2`) | `empty.mp4` | **0/92** | 0 | none | 63.2 / **22.9** | 零误检 | — | — |
+
+说明：`benchmark.mp4` 全部 9 个标注帧上，M3 命中 7/9（含 `f=96`，M0 未命中 `f=96`；`f=0,12` 首帧远距小目标仍待后续检测策略优化），`all9` 中位中心/外角为 `14.45 / 14.35 px`、`dw = -3.28 px`；`center d2` 中位数较 M0 下降 **29.6%**（`3.704 -> 2.606 px/frame²`）。`reference.json` 与 `--approx` 仅为回放参考，不代表真实绝对距离误差。
+
+### 3. 标定 60 帧合成连续序列（精确 3D 真值，`800×448`，`K` 已知，5/6 槽亮灯）
+
+轨迹覆盖 `1200 -> 580 mm` 逼近、`yaw -28° -> +26°`、`pitch -14° -> +12°`、`roll -8° -> +8°`，分段包含暗光（`0..19`）、中性 + 青色 HUD 十字干扰（`20..39`）、高亮偏冷色 + 噪声（`40..59`）。
+
+| 配置 (`--threads 2`) | 检出 | `p50` ms | 2D 中心/外角 med (px) | 3D 平移/深度 med (mm) | 3D 旋转 med (deg) | IPPE 翻转 | `center d2` med/p95 |
+| --- | :---: | ---: | :---: | :---: | :---: | :---: | :---: |
+| M1 基线（Stage-1 + Window） | 59/60 | **28.9** | 0.56 / 0.54 | 1.27 / 0.95 | 0.79 | 0/59 | **0.210** / 0.59 |
+| M3 完整（含 2D `Stabilizer`） | 59/60 | 48.7 | 1.37 / 1.27 | 3.96 / 3.64 | 2.55 | 0/59 | 0.216 / **0.37** |
+| **M3 `--no-stabilize`** | 59/60 | **42.8** | **0.12 / 0.15** | **0.46 / 0.37** | **0.26** | **0/59** | 0.266 / 0.67 |
+
+消融结论：`ROIRefiner` + 轮廓 + 3D 嵌条 IPPE 消歧（`--roi --plus --mask-hud --no-stabilize`）在标定合成轨迹下将精度推进至亚毫米/四分之一度级（暗光 `0.43 mm / 0.28°`、HUD 干扰 `0.60 mm / 0.69°`、高亮偏色 `0.32 mm / 0.15°`）。当前 2D 环带光流 `Stabilizer` 能有效抑制无标定实拍视频抖动，但在连续高速 3D 旋转/逼近下存在约 `3.5 mm / 2.3°` 的相似变换滞后；后续 **M4** 将引入 6-DoF 3D EKF 与 `DockV4` / ROS 2 节点以兼顾低滞后与强平滑。
+
+## 原历史实拍基线（`d6ea4eee`，仅供参考）
+
+此前仓库原记录（OpenCV 4.10、单线程 CPU、未含 M1–M3）：`f9e` 603 帧输出 218 帧位姿（127 窗优化，中位 `28.71 ms`），`09d` 3710 帧输出 1380 帧位姿（773 窗优化，中位 `26.62 ms`），已知 12 帧错误未输出。
+

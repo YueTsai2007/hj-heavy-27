@@ -18,7 +18,7 @@ double percentile_int(std::vector<int>& values, double fraction) {
 
 }  // namespace
 
-cv::Mat hud_cyan_mask(const cv::Mat& bgr) {
+cv::Mat hud_cyan_mask(const cv::Mat& bgr, int min_length) {
     if (bgr.empty() || bgr.type() != CV_8UC3) return {};
     std::vector<cv::Mat> ch;
     cv::split(bgr, ch);
@@ -31,7 +31,9 @@ cv::Mat hud_cyan_mask(const cv::Mat& bgr) {
     cv::Mat broad, strokes;
     cv::morphologyEx(cyan, broad, cv::MORPH_OPEN, cv::getStructuringElement(cv::MORPH_RECT, {7, 7}));
     cv::subtract(cyan, broad, strokes);
-    const int length = std::max(7, static_cast<int>(std::min(bgr.rows, bgr.cols) * 0.10) | 1);
+    const int length = (min_length > 0)
+        ? std::max(7, min_length | 1)
+        : std::max(7, static_cast<int>(std::min(bgr.rows, bgr.cols) * 0.10) | 1);
     cv::Mat horiz, vert, out;
     cv::morphologyEx(strokes, horiz, cv::MORPH_OPEN, cv::getStructuringElement(cv::MORPH_RECT, {length, 1}));
     cv::morphologyEx(strokes, vert, cv::MORPH_OPEN, cv::getStructuringElement(cv::MORPH_RECT, {1, length}));

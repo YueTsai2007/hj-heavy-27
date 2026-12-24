@@ -1,12 +1,12 @@
-# V5 C++ 几何与滑窗
-[第三阶段 · ONNX Runtime 原生视频推理和 Windows 构建](NATIVE.md)
+# V5 C++ 几何、滑窗与原生 M1–M3 管线
+[第三阶段 · ONNX Runtime 原生视频推理、Stage-2 ROI ONNX、Guided 轮廓与 V5 Plus 稳姿（M1–M3）](NATIVE.md)
 
 
-独立 C++17 几何库和命令行工具。读取 vision/v4/station_geometry.json 的七点及六块嵌条轮廓。输入已通过上游确认的有序七点。IPPE 生成平面候选，LM 细化，依据正深度、面朝方向及重投影残差筛选。连续帧的旋转惩罚最多相当于 0.5 像素。帧号跳变或估计失败时丢弃历史。近正视多解仍有不确定性。
+独立 C++17 几何库和命令行工具。`v5_geometry` 包含 `station`（PnP/IPPE）、`window`（曝光自适应亚像素滑窗）、`utils`（HUD 掩码、相对对比度验证、平面单应拟合）、`contour_pose`（Guided 轮廓与剪影 6-DoF 拟合、3D 嵌条 IPPE 消歧）及 V5 Plus 末端模块（`guard`、`stabilizer`、`translation`），无需 ONNX Runtime 即可编译测试。`v5_ort` 在提供 `ONNXRUNTIME_ROOT` 时加入 Stage-1 `detector` 和 Stage-2 `roi_refiner`，支持 CPU 多线程及可选 Linux `cuda`/`tensorrt` ExecutionProvider。
 
 ## 构建与测试
 
-需要 CMake 3.16+、OpenCV 4 开发库和 C++17 编译器。在仓库根目录执行
+需要 CMake 3.16+、OpenCV 4 开发库（含 `imgcodecs`、`photo`）和 C++17 编译器。在仓库根目录执行
 
 ```bash
 cmake -S vision/v5_cpp -B build/v5_cpp -DCMAKE_BUILD_TYPE=Release

@@ -1,6 +1,7 @@
 #pragma once
 #include "station.hpp"
 #include <deque>
+#include <set>
 
 namespace v5 {
 
@@ -29,12 +30,15 @@ class Window {
     std::deque<Frame> frames;
     cv::Mat previous;
     std::deque<cv::Point2d> centers;
-    int measure(Frame&, const cv::Mat& gray, int exclude, const cv::Mat& hud_mask) const;
+    int measure(Frame&, const cv::Mat& gray, int exclude, const cv::Mat& hud_mask,
+                std::set<int>* verified_slots = nullptr) const;
     void track(Frame&, const cv::Mat& gray) const;
     bool optimize();
 public:
     Window(const Station&, const Camera&);
     void reset();
+    std::set<int> measure_slots(const cv::Mat& gray, const Pose& seed,
+                                const cv::Mat& hud_mask = cv::Mat()) const;
     Result step(const cv::Mat& gray, const Pose& seed, int exclude = 0,
                 const cv::Mat& hud_mask = cv::Mat(), int max_window = 5,
                 int min_slots = 3, int min_samples = 26);

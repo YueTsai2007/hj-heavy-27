@@ -14,7 +14,7 @@ if(NOT OpenCV_FOUND)
   set(OpenCV_LIBS ${V5_VIDEO} ${V5_IO} ${V5_IMG} ${V5_CODECS} ${V5_PHOTO} ${V5_CALIB} ${V5_CORE})
 endif()
 
-add_library(v5_geometry station.cpp window.cpp utils.cpp contour_pose.cpp)
+add_library(v5_geometry station.cpp window.cpp utils.cpp contour_pose.cpp guard.cpp stabilizer.cpp translation.cpp)
 target_compile_features(v5_geometry PUBLIC cxx_std_17)
 target_include_directories(v5_geometry PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(v5_geometry PUBLIC ${OpenCV_LIBS})
@@ -27,6 +27,10 @@ add_test(NAME geometry COMMAND v5_pose ${CMAKE_CURRENT_SOURCE_DIR}/../v4/station
 add_executable(v5_window replay.cpp)
 target_link_libraries(v5_window PRIVATE v5_geometry)
 add_test(NAME window COMMAND v5_window ${CMAKE_CURRENT_SOURCE_DIR}/../v4/station_geometry.json --self-test)
+
+add_executable(test_v5_plus_cpp test_v5_plus_cpp.cpp)
+target_link_libraries(test_v5_plus_cpp PRIVATE v5_geometry)
+add_test(NAME v5_plus_cpp COMMAND test_v5_plus_cpp ${CMAKE_CURRENT_SOURCE_DIR}/../v4/station_geometry.json)
 
 set(ONNXRUNTIME_ROOT "" CACHE PATH "Extracted ONNX Runtime C++ SDK")
 if(ONNXRUNTIME_ROOT)
