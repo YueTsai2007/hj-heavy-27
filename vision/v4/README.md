@@ -1,5 +1,7 @@
 # Vision V4 — 零模板、曝光自适应 3D CAD 识别与对位（WIP）
 
+> 当前默认恢复原版 V4。新版平移修正可用 `--fusion adaptive` 开启，详见[五组消融及视频评估](eval/ablation/README.md)。
+
 > **分支与隔离说明**：本版本独立开发于 Git 分支 `vision-v4`，所有代码、权重与评估产物仅位于 `vision/v4/` 下，**未修改**原有 `vision/fusion/`、`vision/docking/`、`vision/cad/`、`vision/render/` 等任何目录（`git diff --stat vision -- ':!vision/v4'` 为空）。  
 > **纯仿真约束**：不使用任何实拍训练集或实拍静态模板（区别于 Fusion V3 的 `354.npz` / `450.npz`）；实拍视频（`benchmark.mp4`、`empty.mp4`、`sample.mp4`）仅作零样本评估。  
 > **当前状态**：ROI 网络已续训至第 20 轮。训练、实拍、合成和闭环结果见 [基准报告](BENCHMARK.md)。
