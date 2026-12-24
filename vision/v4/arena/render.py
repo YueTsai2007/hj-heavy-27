@@ -59,8 +59,8 @@ class Arena:
         ctx = gl.create_standalone_context(backend='egl')
         self.ctx = ctx
         ctx.enable(gl.DEPTH_TEST)
-        vertex = VERTEX.replace('224., p.y*focal/224.', '640., p.y*focal/296.')
-        self.prog = ctx.program(vertex_shader=vertex,fragment_shader=Path(__file__).with_name('arena.frag').read_text())
+        self.vertex = VERTEX.replace('224., p.y*focal/224.', '640., p.y*focal/296.')
+        self.prog = ctx.program(vertex_shader=self.vertex,fragment_shader=Path(__file__).with_name('arena.frag').read_text())
         self.fb = ctx.simple_framebuffer((W,H),components=4,samples=4)
         self.resolved = ctx.simple_framebuffer((W,H),components=4)
         self.vaos = []
