@@ -1,3 +1,4 @@
+#include "geometry_refiner.hpp"
 #include "pose_ekf.hpp"
 #include "pose_filter.hpp"
 #include "guard.hpp"
@@ -191,9 +192,44 @@ static void test_ekf() {
     } catch (const std::invalid_argument&) {}
 }
 
+static void test_geometry_refiner(const Station& st) {
+    Camera cam{{950,0,640,0,950,296,0,0,1}, {}};
+    GeometryRefiner scale,approach,lateral;
+    for (int i=0;i<8;++i) {
+        Pose truth{{20,5,1000.-20*i},{CV_PI,0,0},0};
+        auto points=st.project(cam,truth);
+        std::vector<cv::Point3d> model;
+        for (auto v:st.centers) model.emplace_back(v);
+        Pixels projected;
+        cv::projectPoints(model,truth.r,truth.t,cam.K,cam.distortion,projected);
+        std::map<int,InlayCenter> slots;
+        for (int j=0;j<6;++j) slots[j+1]={j+1,projected[j],1,1};
+        Pose far=truth;
+        far.t*=1.2;
+        auto corrected=scale.step(st,cam,far,true,points,points,slots);
+        check(cv::norm(corrected.t-truth.t)<.1,"scale from two planes");
+        check(cv::norm(st.project(cam,corrected)[6]-points[6])<1e-8,"scale preserves ray");
+        Pose tilted=truth;
+        tilted.r[0]-=.14;
+        tilted.t[2]+=2;
+        auto aligned=approach.step(st,cam,tilted,false,points,points,slots);
+        if (i>=2) {
+            check(std::abs(aligned.t[2]-tilted.t[2])<1e-6,"retain filtered depth");
+            check(cv::norm(st.project(cam,aligned),points)<1.,"joint bearing and rotation");
+        }
+        tilted.t[0]+=30*i;
+        auto unchanged=lateral.step(st,cam,tilted,false,points,points,slots);
+        check(cv::norm(unchanged.r-tilted.r)==0 && cv::norm(unchanged.t-tilted.t)==0,
+              "lateral bypass");
+        check(cv::norm(scale.step(st,cam,far,true,points,points,{}).t-far.t)==0,
+              "missing evidence");
+    }
+}
+
 int main(int argc, char** argv) try {
     if (argc < 2) throw std::runtime_error("test_v5_plus_cpp geometry.json");
     Station st(argv[1]);
+    test_geometry_refiner(st);
     test_ekf();
     test_pose_filter(st);
     test_guard(st);

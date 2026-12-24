@@ -1,3 +1,4 @@
+#include "geometry_refiner.hpp"
 #include "pose_ekf.hpp"
 #include "pose_filter.hpp"
 #include <fstream>
@@ -118,8 +119,10 @@ int main(int argc, char** argv) try {
         throw std::runtime_error(
             "v5_native geometry.json station.onnx video.mp4 camera.txt|--approx "
             "[--roi roi_refiner.onnx] [--plus] [--mask-hud] [--no-stabilize|--pose-filter] [--no-translation] "
-            "[--recover] [--ekf|--m4] [--threads N] [--ep cpu|cuda|tensorrt]");
+            "[--count-search] [--recover] [--ekf|--m4|--m5] [--threads N] [--ep cpu|cuda|tensorrt]");
     }
+    bool m5 = false, count_search = false;
+    GeometryRefiner geometry;
     bool filter_output = false, recover = false, ekf = false;
     bool mask_hud = false, use_plus = false, use_stab = true, use_trans = true;
     int threads = 1;
@@ -129,6 +132,8 @@ int main(int argc, char** argv) try {
         if (arg == "--mask-hud") mask_hud = true;
         else if (arg == "--plus") use_plus = true;
         else if (arg == "--no-stabilize") use_stab = false;
+        else if (arg == "--count-search") count_search = true;
+        else if (arg == "--m5") m5 = ekf = recover = use_plus = true;
         else if (arg == "--m4") ekf = recover = use_plus = true;
         else if (arg == "--ekf") ekf = true;
         else if (arg == "--recover") recover = true;
@@ -145,6 +150,7 @@ int main(int argc, char** argv) try {
     if (filter_output) use_stab = false;
     if (ekf && (!use_plus || filter_output))
         throw std::runtime_error("EKF needs --plus and excludes --pose-filter");
+    if (m5 && roi_path.empty()) throw std::runtime_error("--m5 requires --roi");
     PoseEKF adaptive;
     PoseFilter filter;
     Station station(argv[1]);
@@ -200,10 +206,15 @@ int main(int argc, char** argv) try {
             const auto& t = tiles[search++ % 11];
             roi = t[2] ? crop(image.size(), {w * t[0], h * t[1]}, h * t[2]) : cv::Rect(0, 0, w, h);
         }
+        int calls = 1;
         auto hits = net.run(image, roi, local ? .28f : .45f);
         // Extra views only on detector misses. Never relax the downstream evidence gate.
-        if (recover && hits.empty() && (local || miss < 3 || miss % 4 == 0)) {
+        // Keep cold-start coverage. Once lost, continue the primary rotating
+        // tile search without repeated bursts of three extra network calls.
+        const bool budget = m5 ? (local || miss < 3) : (local || miss < 3 || miss % 4 == 0);
+        if (recover && hits.empty() && budget) {
             if (local) {
+                ++calls;
                 hits = net.run(image, crop(image.size(), prior[6], 2.35 * span), .22f);
             } else {
                 // Interleave wide views and a 3x2 scan for distant panels.
@@ -211,10 +222,12 @@ int main(int argc, char** argv) try {
                     {.5,.5,1}, {.75,.5,1}, {.25,.5,1},
                     {.5,.3,.60}, {.8,.3,.60}, {.2,.3,.60},
                     {.5,.7,.60}, {.8,.7,.60}, {.2,.7,.60}};
-                for (int i = 0; i < 3 && hits.empty(); ++i) {
+                const int attempts = m5 && miss ? 1 : 3;
+                for (int i = 0; i < attempts && hits.empty(); ++i) {
                     const auto& v = views[scan];
                     scan = (scan + 1) % 9;
                     auto tile = crop(image.size(), {w*v[0], h*v[1]}, h*v[2]);
+                    ++calls;
                     hits = net.run(image, tile, .32f);
                 }
             }
@@ -222,6 +235,8 @@ int main(int argc, char** argv) try {
         auto detected = std::chrono::steady_clock::now();
 
         std::optional<Result> result;
+        Pixels coarse, corners;
+        std::map<int,InlayCenter> inlays;
         std::optional<Pose> final_pose;
         std::optional<cv::Point2d> flow;
         double score = 0.0;
@@ -335,6 +350,11 @@ int main(int argc, char** argv) try {
                 }
             }
 
+            if (m5) {
+                coarse = raw_p;
+                corners = std::move(roi_pred.keypoints_img);
+                inlays = std::move(roi_pred.inlays);
+            }
             score = hit.score;
             result = r;
             prev = final_pose;
@@ -367,11 +387,16 @@ int main(int argc, char** argv) try {
                 final_pose = adaptive.step(*final_pose, c, approx, result->slots, score, flow);
             else adaptive.reset();
         }
+        if (m5) {
+            if (final_pose) final_pose = geometry.step(station,c,*final_pose,approx,coarse,corners,inlays);
+            else geometry.reset();
+        }
         if (filter_output) {
             if (final_pose) final_pose = filter.step(*final_pose, station, c);
             else filter.reset();
         }
         const auto end = std::chrono::steady_clock::now();
+        if (count_search) std::cerr << "search " << frame << ' ' << calls << '\n';
         std::cout << frame++ << ' ' << std::chrono::duration<double, std::milli>(end - start).count()
                   << ' ' << std::chrono::duration<double, std::milli>(detected - start).count()
                   << ' ' << approx << ' ' << local << ' ' << hits.size() << ' ' << score;
