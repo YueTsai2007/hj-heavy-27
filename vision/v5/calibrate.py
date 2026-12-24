@@ -68,6 +68,9 @@ def contour_system(view, rvec, tvec, K):
 
 def bundle(views, camera, poses, count, size, contours=False):
     """Shared intrinsics and per-frame Rodrigues pose, analytic OpenCV Jacobian."""
+    if contours and count > 1:
+        raise ValueError("Contour bundle supports focal length only")
+
     def system(x, derivative=False):
         params = camera.copy()
         params[:count] = x[:count]
@@ -116,6 +119,8 @@ def bundle(views, camera, poses, count, size, contours=False):
 
 def calibrate(views, size, initial_focal=None, extended=False):
     w, h = size
+    if w <= 0 or h <= 0:
+        raise ValueError("Image size must be positive")
     camera = np.array([initial_focal if initial_focal is not None else 0.9*w,
                        (w-1)/2, (h-1)/2, 0., 0.])
     K, D = intrinsics(camera)
@@ -157,7 +162,7 @@ if __name__ == "__main__":
     parser.add_argument("--focal", type=float)
     parser.add_argument("--extended", action="store_true")
     args = parser.parse_args()
-    views = observations(json.loads(line) for line in args.jsonl.read_text().splitlines())
+    views = observations(json.loads(line) for line in args.jsonl.read_text().splitlines() if line.strip())
     # Bound dense bundle adjustment memory for long recordings.
     indices = np.linspace(0, len(views)-1, min(32, len(views)), dtype=int)
     try:

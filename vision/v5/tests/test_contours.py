@@ -61,3 +61,28 @@ def test_window_motion_and_blank_fallback():
         assert not window.frames
     finally:
         window.close()
+
+
+def test_mounting_edges_unique_and_safe_close_and_hud_mask():
+    from vision.v5.contours import mesh, mounting_edges
+
+    edges = list(mounting_edges(mesh(0)))
+    keys = [tuple(sorted((tuple(e[0].round(2)), tuple(e[1].round(2))))) for e in edges]
+    assert len(edges) == len(set(keys))
+
+    frame = render()
+    pose = np.r_[frame["rvec"], frame["tvec_mm"]]
+    gray = cv.cvtColor(frame["bgr"], cv.COLOR_BGR2GRAY)
+    curves = station_curves()
+    with DepthBuffer(gray.shape[::-1], frame["K"], [2, 4]) as buffer:
+        depth = buffer.render(pose)
+    # Idempotent close after context exit.
+    buffer.close()
+
+    empty = Chamfer(gray, pose, frame["K"], curves, np.full_like(depth, 100))
+    dist, jac = empty.linearize(pose)
+    assert dist.shape == (0,) and jac.shape == (0, 6)
+
+    all_hud = np.ones_like(gray, dtype=bool)
+    masked = Chamfer(gray, pose, frame["K"], curves, depth, hud_mask=all_hud)
+    assert np.allclose(masked.linearize(pose)[0], 9.0)

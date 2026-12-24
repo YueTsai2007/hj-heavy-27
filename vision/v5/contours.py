@@ -22,12 +22,14 @@ def mounting_edges(triangles):
     normals = np.cross(faces[:, 1] - faces[:, 0], faces[:, 2] - faces[:, 0])
     normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-9)
     seen = {}
+    emitted = set()
     for offset in range(3):
         a, b = faces[:, offset], faces[:, (offset + 1) % 3]
         length = np.linalg.norm(a - b, axis=1)
         for i in np.flatnonzero((length > 15) & (length < 110)):
             key = tuple(sorted((tuple(a[i].round(2)), tuple(b[i].round(2)))))
-            if key in seen and abs(seen[key] @ normals[i]) < 0.8:
+            if key in seen and key not in emitted and abs(seen[key] @ normals[i]) < 0.8:
+                emitted.add(key)
                 yield np.array(key)
             seen[key] = normals[i]
 
@@ -105,13 +107,22 @@ class DepthBuffer:
             self.vao.render()
             return np.frombuffer(self.frame.read(components=1, dtype="f4"), np.float32).reshape(self.frame.size[::-1])
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
     def close(self):
+        if self.ctx is None:
+            return
         with self.ctx:
             self.vao.release()
             self.buffer.release()
             self.frame.release()
             self.program.release()
         self.ctx.release()
+        self.ctx = None
 
 
 def project(xyz, pose, K):
@@ -126,7 +137,7 @@ def direction(x, y, bins):
 class Chamfer:
     """Freeze visibility and edge orientation per frame, differentiate subpixel distance."""
 
-    def __init__(self, gray, pose, K, curves, depth, bins=8):
+    def __init__(self, gray, pose, K, curves, depth, bins=8, hud_mask=None):
         xyz, tangent, name = curves
         uv, _ = project(xyz, pose, K)
         z = xyz @ cv.Rodrigues(pose[:3])[0][2] + pose[5]
@@ -154,6 +165,9 @@ class Chamfer:
         x1, y1 = np.ceil(uv.max(0)).astype(int) + 15
         patch = cv.GaussianBlur(gray[y0:y1, x0:x1], (3, 3), 0.8)
         edges = cv.Canny(patch, 25, 70, L2gradient=True) > 0
+        if hud_mask is not None:
+            hud_patch = cv.dilate(hud_mask[y0:y1, x0:x1].astype(np.uint8), np.ones((3, 3), np.uint8))
+            edges &= hud_patch == 0
         angles = direction(cv.Sobel(patch, cv.CV_32F, 1, 0), cv.Sobel(patch, cv.CV_32F, 0, 1), bins)
         fields = []
         for i in range(bins):
@@ -165,6 +179,8 @@ class Chamfer:
         self.fields = np.minimum(fields, adjacent + 1.5)
 
     def linearize(self, pose):
+        if not len(self.xyz):
+            return np.empty(0), np.empty((0, 6))
         uv, jac = project(self.xyz, pose, self.K)
         _, h, w = self.fields.shape
         local = uv - self.origin

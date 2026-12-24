@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import cv2 as cv
+import numpy as np
 import torch
 
 from .tracker import StationTrackerV5
@@ -25,7 +26,9 @@ def main():
     if not cap.isOpened():
         raise FileNotFoundError(args.video)
     size = (int(cap.get(cv.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv.CAP_PROP_FRAME_HEIGHT)))
-    fps = cap.get(cv.CAP_PROP_FPS)
+    fps = float(cap.get(cv.CAP_PROP_FPS) or 30.0)
+    if not np.isfinite(fps) or fps <= 0:
+        fps = 30.0
     tracker = StationTrackerV5(size, camera, fps, args.installed, args.length, args.mask_hud)
     try:
         with args.save_jsonl.open("w") as output:

@@ -4,6 +4,7 @@ import time
 import cv2 as cv
 import numpy as np
 
+from vision.v4.roi_net import hud_cyan_mask
 from vision.v4.tracker import StationTrackerV4
 from .window import PoseWindow
 
@@ -19,6 +20,12 @@ class StationTrackerV5:
             if np.any(D):
                 self.maps = cv.initUndistortRectifyMap(K, D, None, K, size, cv.CV_32FC1)
             self.window = PoseWindow(size, K, installed, length)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
 
     def close(self):
         if self.window is not None:
@@ -46,11 +53,14 @@ class StationTrackerV5:
             else:
                 self.gap = 0
                 gray = cv.cvtColor(image, cv.COLOR_BGR2GRAY)
+                hud_mask = hud_cyan_mask(image) if self.guided.mask_hud else None
                 if self.maps is not None:
                     gray = cv.remap(gray, *self.maps, cv.INTER_LINEAR)
+                    if hud_mask is not None:
+                        hud_mask = cv.remap(hud_mask.astype(np.uint8), *self.maps, cv.INTER_NEAREST) > 0
                 pose = result["pose"]
                 seed = np.array(pose[3:6] + pose[:3])
-                refined = self.window.step(gray, seed)
+                refined = self.window.step(gray, seed, hud_mask=hud_mask)
                 output["pose"] = np.r_[refined[3:], refined[:3]].tolist()
                 output["points"] = cv.projectPoints(
                     self.guided.geom.keypoints7_mm, refined[:3], refined[3:],

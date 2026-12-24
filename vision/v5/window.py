@@ -57,6 +57,12 @@ class PoseWindow:
         self.frames.clear()
         self.previous = None
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
     def close(self):
         self.depth.close()
 
@@ -86,7 +92,10 @@ class PoseWindow:
                     accumulate(H[pair, pair], g[pair], curr_uv-prev_uv-displacement,
                                np.concatenate((-prev_j, curr_j), axis=2), 2)
             H += np.diag(0.001 * H.diagonal() + 1e-8)
-            step = np.linalg.solve(H, -g).reshape(n, 6)
+            try:
+                step = np.linalg.solve(H, -g).reshape(n, 6)
+            except np.linalg.LinAlgError:
+                return False
             if not np.isfinite(step).all():
                 return False
             poses += step * min(1., 0.06 / max(1e-9, np.linalg.norm(step[:, :3], axis=1).max()))
@@ -100,8 +109,8 @@ class PoseWindow:
             frame.pose = pose
         return True
 
-    def step(self, gray, seed):
-        field = Chamfer(gray, seed, self.K, self.curves, self.depth.render(seed))
+    def step(self, gray, seed, hud_mask=None):
+        field = Chamfer(gray, seed, self.K, self.curves, self.depth.render(seed), hud_mask=hud_mask)
         if len(field.xyz) < 40 or (field.linearize(seed)[0] < 4).sum() < 30:
             self.reset()
             return seed
