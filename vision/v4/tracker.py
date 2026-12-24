@@ -65,6 +65,34 @@ def _lk_coast_step(
     return fit_planar_hex7(cand, hex_xy_mm)
 
 
+def _center_consensus(measurement: np.ndarray, coarse: np.ndarray, flow: np.ndarray | None):
+    """Fuse image-plane translations only. Preserve the refined projective shape."""
+    span = max(24., float(np.ptp(measurement[:6], axis=0).max()))
+    tolerance = max(2., .03 * span)
+    offset = coarse[6] - measurement[6]
+    ratio = np.ptp(coarse[:6], axis=0).max() / span
+    # Truncation can bias all YOLO keypoints. Do not inherit its scale.
+    distance = float(np.linalg.norm(offset))
+    coarse_weight = .4 if .75 <= ratio <= 1.25 and distance <= 2*tolerance else 0.
+    if flow is not None and distance > 2*tolerance:
+        # A jump of the refiner alone can be much larger than normal jitter.
+        # Require the independent image motion to corroborate the coarse center.
+        agreement = np.linalg.norm(flow[6] - coarse[6])
+        if agreement < min(2.5*tolerance, .6*distance) and .55 <= ratio <= 1.6:
+            coarse_weight = 1. - tolerance / distance
+    center = measurement[6] + coarse_weight * offset
+    flow_weight = 0.
+    if flow is not None:
+        innovation = flow[6] - center
+        # Differential motion on the rear bevel biases a single similarity fit.
+        # Downweight even a high-inlier fit when the shape changes rapidly.
+        shape = (flow[:6] - flow[6]) - (measurement[:6] - measurement[6])
+        rms = np.sqrt(np.mean(np.sum(shape**2, axis=1)))
+        flow_weight = .35 / (1. + (np.linalg.norm(innovation)**2 + rms**2) / tolerance**2)
+        center += flow_weight * innovation
+    return measurement + (center - measurement[6]), float(flow_weight)
+
+
 class StationTrackerV4:
     """Unified V4 tracker producing V3-compatible outputs with zero template overfitting."""
 
@@ -87,7 +115,7 @@ class StationTrackerV4:
             raise ValueError(f"Invalid frame rate: {fps}")
         self.size = (int(size[0]), int(size[1]))
         self.fps = float(fps)
-        if fusion not in ("off", "legacy"):
+        if fusion not in ("off", "legacy", "adaptive"):
             raise ValueError(f"Unknown fusion mode: {fusion}")
         self.fusion = fusion
         self.mode = mode
@@ -228,6 +256,14 @@ class StationTrackerV4:
                         out_pts = fused
                         flow_weight = 1. - min(gain, 1.)
 
+            # Adaptive output must not drive the next LK estimate or YOLO crop.
+            # Retain the same prediction state as the original, unfused tracker.
+            next_prior = None
+            if self.fusion == "adaptive" and self.pose_est is None and self.mode == "hybrid":
+                next_prior = measurement.copy()
+                reliable_flow = flow_pts if self.miss_age == 0 and dt <= 2. / self.fps else None
+                out_pts, flow_weight = _center_consensus(measurement, raw_coarse, reliable_flow)
+
             if self.smooth_2d and self.last_smooth_pts is not None:
                 # Optional display-only mild smoothing (disabled by default for zero control lag).
                 span = max(24.0, float(np.ptp(out_pts[:6, 0])))
@@ -241,7 +277,7 @@ class StationTrackerV4:
             was_missing = self.miss_age > 0
             self.miss_age = 0
             self.coast_time = 0.0
-            self.last_pts = out_pts.copy()
+            self.last_pts = out_pts.copy() if next_prior is None else next_prior
             if ref.valid:
                 self.last_rvec, self.last_tvec = ref.rvec.copy(), ref.tvec_mm.copy()
             confirmed = self.obs_streak >= 2

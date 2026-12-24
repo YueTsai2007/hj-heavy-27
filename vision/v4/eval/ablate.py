@@ -10,6 +10,7 @@ from vision.v4.tracker import StationTrackerV4
 
 MODES = {
     'base': {},
+    'adaptive': dict(fusion='adaptive'),
     'guard': dict(protect_seed=True),
     'lk': dict(fusion='legacy'),
     'both': dict(protect_seed=True, fusion='legacy'),

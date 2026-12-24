@@ -55,6 +55,8 @@ def main() -> None:
     ap.add_argument("--teach", action="store_true", help="Record 30 stationary frames as docking goal")
     ap.add_argument("--mode", choices=["hybrid", "geometric"], default="hybrid")
     ap.add_argument("--mask-hud", action="store_true", help="Enable cyan broadcast HUD overlay masking")
+    ap.add_argument("--fusion", choices=["off", "adaptive", "legacy"], default="off")
+    ap.add_argument("--protect-seed", action="store_true", help="Experimental seven-point guard")
     ap.add_argument("--smooth-2d", action="store_true", help="Enable mild 2D display smoothing")
     ap.add_argument("--weights", type=Path, default=DEFAULT_STAGE1_WEIGHTS)
     ap.add_argument("--roi-weights", type=Path, default=DEFAULT_ROI_WEIGHTS)
@@ -107,6 +109,7 @@ def main() -> None:
                 mode=args.mode,
                 mask_hud=args.mask_hud,
                 smooth_2d=args.smooth_2d,
+                fusion=args.fusion, protect_seed=args.protect_seed,
             )
             if args.save_video:
                 args.save_video.parent.mkdir(parents=True, exist_ok=True)
