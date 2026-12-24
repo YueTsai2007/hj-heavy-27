@@ -109,6 +109,40 @@ def _is_valid_hex7(pts: np.ndarray, ref_pts: np.ndarray | None = None) -> bool:
     return True
 
 
+def _front_plane_update(coarse: np.ndarray, proposal: np.ndarray, edges: List[EdgeObs]):
+    """Constrain uncalibrated 2D updates by lines measured around the original input.
+
+    Oblique lights are behind the plate. With unknown intrinsics their projection
+    cannot independently verify a tangential shift of the front face.
+    """
+    span = float(np.ptp(coarse[:6], axis=0).max())
+    normals = np.array([edge.n_img for edge in edges])
+    if len(edges) < 4 or np.linalg.eigvalsh(normals.T @ normals)[0] < 1:
+        return None
+    mid = (coarse[:6] + np.roll(coarse[:6], -1, axis=0)) / 2
+    offsets = np.array([e.n_img @ (e.p0_img - mid[e.edge_idx]) for e in edges])
+    # Opposite sides distinguish translation from a common scale error.
+    radial = np.array([e.n_img @ (mid[e.edge_idx] - coarse[6]) for e in edges]) / span
+    design = np.column_stack((normals, radial))
+    shift = np.linalg.lstsq(design, offsets, rcond=None)[0][:2]
+    # One local edge search must not move the entire face across a bevel.
+    radius = max(1., 0.02 * span)
+    shift *= min(1., radius / max(np.linalg.norm(shift), 1e-9))
+    anchored = coarse + shift
+    # Preserve perspective corrections only within the local search uncertainty.
+    delta = proposal - anchored
+    # Redescending influence: a grossly inconsistent network prediction
+    # should not consume another full search radius after the edge update.
+    distance = np.linalg.norm(delta, axis=1).max()
+    weight = 1. / (2. + (distance / radius) ** 2)
+    result = anchored + weight * delta
+    if not _is_valid_hex7(result, coarse):
+        return None
+    residual = [e.n_img @ (result[j] - e.p0_img) for e in edges
+                for j in (e.edge_idx, (e.edge_idx + 1) % 6)]
+    return result, float(np.sqrt(np.mean(np.square(residual))))
+
+
 def _validated_roi_seed(prediction: dict, coarse: np.ndarray, xy_mm: np.ndarray) -> np.ndarray | None:
     """Allow recovery from truncated coarse detections only with mask support."""
     candidate = fit_planar_hex7(prediction["keypoints_img"], xy_mm)
@@ -976,11 +1010,16 @@ class GeometricRefiner:
                 )
             return out_e
 
+        # Retain independent evidence before the network seed drives IPPE and LM.
+        front_edges = []
+        if not use_calib and roi_net_pts is not None and _is_valid_hex7(coarse):
+            front_edges = _extract_edges_shifted(coarse, 16, 9.5)
+
         # Stage 2b: Generate IPPE pose hypotheses from current seed.
         hyps = self._ippe_hypotheses(seed_u, K_use, D_zero)
         if not hyps:
             return RefineResult(
-                points=seed,
+                points=coarse if front_edges else seed,
                 edges=[],
                 inlays={},
                 edge_count=0,
@@ -1136,6 +1175,12 @@ class GeometricRefiner:
         )
         if not valid:
             refined_img = seed
+
+        if front_edges:
+            update = _front_plane_update(coarse, refined_img, front_edges)
+            if update is not None:
+                refined_img, rmse = update
+                edges = front_edges
 
         return RefineResult(
             points=refined_img,

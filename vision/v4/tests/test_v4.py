@@ -296,3 +296,36 @@ def test_silhouette_fit_rejects_clutter_and_recovers_oblique_lamps():
     points = project_points(geom.keypoints7_mm, rvec, tvec, K)
     np.testing.assert_allclose(points, frame["keypoints_uv"], atol=0.3)
     assert refiner._fit_inlay_silhouettes(np.zeros_like(image), np.zeros(2), inlays, rv, tv, K, 120.) is None
+
+
+def test_uncalibrated_front_edges_bound_network_drift():
+    from vision.v4.refiner import EdgeObs, _front_plane_update
+
+    points = load_station_geometry().keypoints7_mm[:, :2] * [1., -1.] + [180., 125.]
+    edges = []
+    for i in range(6):
+        a, b = points[i], points[(i + 1) % 6]
+        dx, dy = b - a
+        normal = np.array([dy, -dx]) / np.hypot(dx, dy)
+        edges.append(EdgeObs(i, a, b, normal, 1., 36))
+    proposal = points + [14., 10.]
+    assert _front_plane_update(points, proposal, edges[:3]) is None
+    assert _front_plane_update(points, proposal, [edges[0]] * 5) is None
+    refined, rms = _front_plane_update(points, proposal, edges)
+    assert np.linalg.norm(refined[6] - points[6]) < 3.
+    assert rms < 3.
+    conflict, _ = _front_plane_update(points, points + [25., 20.], edges)
+    assert np.linalg.norm(conflict[6] - points[6]) < 0.5
+    # A real translation supported by the raw image lines should be recovered.
+    moved, rms = _front_plane_update(points + [1., -2.], points, edges)
+    np.testing.assert_allclose(moved, points, atol=1e-8)
+    assert rms < 1e-8
+
+
+def test_roi_roundtrip_off_axis():
+    from vision.v4.roi_net import compute_roi_transform, map_points
+
+    for scale in (0.6, 1.5, 3.0):
+        points = load_station_geometry().keypoints7_mm[:, :2] * [scale, -scale] + [815.5, 176.25]
+        forward, inverse, _ = compute_roi_transform(points)
+        np.testing.assert_allclose(map_points(map_points(points, forward), inverse), points, atol=1e-7)

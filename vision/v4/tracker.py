@@ -145,6 +145,7 @@ class StationTrackerV4:
         gray = cv.cvtColor(im, cv.COLOR_BGR2GRAY)
 
         # Optical-flow prior prediction for Stage-1 ROI placement when already tracking.
+        flow_pts = None
         prior_pts = None
         if self.last_pts is not None and self.prev_gray is not None and self.miss_age <= 3:
             hud_m = hud_cyan_mask(im) if self.mask_hud else None
@@ -204,6 +205,17 @@ class StationTrackerV4:
                 int(k): [float(v.uv[0]), float(v.uv[1]), float(v.conf)]
                 for k, v in ref.inlays.items()
             }
+
+            # LK already compensates motion. Fuse only verified flow, never the
+            # stale search fallback, and keep calibrated pose measurements intact.
+            if self.pose_est is None and self.mode == "hybrid" and flow_pts is not None and self.miss_age == 0:
+                span = max(24., float(np.ptp(out_pts[:6, 0])))
+                disagreement = np.linalg.norm(flow_pts - out_pts, axis=1).max() / span
+                if disagreement < 0.25:
+                    gain = max(1. / self.fps, (disagreement / 0.25) ** 4)
+                    fused = fit_planar_hex7(flow_pts + min(gain, 1.) * (out_pts - flow_pts), self.hex_xy_mm)
+                    if fused is not None:
+                        out_pts = fused
 
             if self.smooth_2d and self.last_smooth_pts is not None:
                 # Optional display-only mild smoothing (disabled by default for zero control lag).
