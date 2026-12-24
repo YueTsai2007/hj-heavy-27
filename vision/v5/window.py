@@ -5,6 +5,8 @@ from dataclasses import dataclass
 import cv2 as cv
 import numpy as np
 
+from .joint import EdgeFactor, measure
+from .subpixel import InlayFit
 from .contours import Chamfer, DepthBuffer, project, station_curves
 from vision.v4.cad_model import load_station_geometry
 
@@ -16,6 +18,7 @@ class Frame:
     depth_mm: float
     field: Chamfer
     flow: tuple | None
+    edge: EdgeFactor | None = None
 
 
 def track_motion(previous, gray, field, pose):
@@ -42,12 +45,14 @@ def accumulate(H, g, residual, jacobian, weight):
 
 
 class PoseWindow:
-    def __init__(self, size, K, installed=(), length=5):
+    def __init__(self, size, K, installed=(), length=5, joint=False):
         if length < 1:
             raise ValueError("Window length must be positive")
         self.K = np.asarray(K, dtype=float)
         self.curves = station_curves()
         geom = load_station_geometry()
+        self.fit = InlayFit(geom, self.K, np.zeros(5)) if joint else None
+        self.exclude = 0
         self.landmarks = np.vstack((geom.keypoints7_mm, geom.inlay_centers_mm))
         self.depth = DepthBuffer(size, self.K, installed)
         self.frames = deque(maxlen=length)
@@ -76,6 +81,9 @@ class PoseWindow:
                 block = slice(6*i, 6*i+6)
                 dist, jac = frame.field.linearize(poses[i])
                 accumulate(H[block, block], g[block], dist, jac, frame.field.confidence)
+                if frame.edge is not None:
+                    residual, normal_jac = frame.edge.linearize(poses[i], self.K)
+                    accumulate(H[block, block], g[block], residual, normal_jac, 5.)
                 uv, jac = project(self.landmarks, poses[i], self.K)
                 accumulate(H[block, block], g[block], uv-frame.anchor, jac, 4)
                 # A blurred bright edge can move outward along its whole perimeter.
@@ -122,7 +130,8 @@ class PoseWindow:
             if motion is None:
                 self.reset()
         anchor = project(self.landmarks, seed, self.K)[0]
-        self.frames.append(Frame(seed, anchor, seed[5], field, motion))
+        edge = measure(self.fit, gray, seed, hud_mask, self.exclude) if self.fit else None
+        self.frames.append(Frame(seed, anchor, seed[5], field, motion, edge))
         self.previous = gray
         if not self.optimize():
             self.reset()
