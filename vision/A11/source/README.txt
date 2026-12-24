@@ -1,0 +1,1 @@
+仅为生成代码记录。训练和核验不依赖此目录。重建需在独立空目录放入这些脚本、keypoints.json、A10 生成器的 scene.npz，并提供 ../arena10/data 的 A10 成品和 ../attachments/任意子目录/09d*.mp4 背景原片。需要 numpy、opencv-python、moderngl、Mesa EGL。顺序为 isolate.py、bg.py、fresh.py、compose.py、make.py、preview.py。随机种子已固定，跨平台渲染及 JPEG 编解码可能略有差别。

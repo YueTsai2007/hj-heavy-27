@@ -1,0 +1,4 @@
+Groups {'cad': 3100, 'empty': 500, 'hard_negative': 300, 'close': 810, 'arena': 90, 'composite': 900} splits {'val positive': 307, 'test positive': 308, 'train positive': 4285, 'val negative': 80, 'test negative': 80, 'train negative': 640}
+Keypoints 34300 visibility {2: 33912, 1: 388} max abs reprojection px 0.00012236926545483584
+Min image hash distance 12 cyan overlays on positives 1755
+Face width percentiles [      52.12      89.534      167.12      286.19      453.56]

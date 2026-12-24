@@ -1,0 +1,20 @@
+f9e 603 valid/confirmed/coast 267 246 3 median,p95 d2 [ 3.21508964 23.50110636]
+0 209 valid/confirmed/coast 0 0 0
+520 559 valid/confirmed/coast 21 4 3
+570 602 valid/confirmed/coast 0 0 0
+center/outer median+p95 [3.3425218  7.63368503] [ 5.34042526 13.09932388]
+f9e_cad 603 valid/confirmed/coast 267 246 3 median,p95 d2 [ 3.21508964 23.56668062]
+0 209 valid/confirmed/coast 0 0 0
+520 559 valid/confirmed/coast 21 4 3
+570 602 valid/confirmed/coast 0 0 0
+center/outer median+p95 [3.25391677 8.28072367] [ 5.87739277 13.97771533]
+09d 3710 valid/confirmed/coast 1474 1452 0 median,p95 d2 [0.13743261 2.98928387]
+370 1819 valid/confirmed/coast 1446 1430 0
+1900 3709 valid/confirmed/coast 2 0 0
+09d_cad 3710 valid/confirmed/coast 1474 1452 0 median,p95 d2 [0.14181441 2.98928387]
+370 1819 valid/confirmed/coast 1446 1430 0
+1900 3709 valid/confirmed/coast 2 0 0
+previous valid pairs 246 near static median/P95 [0.10406011 1.26299053] all median/P95 [0.48823888 4.25100215]
+f9e valid pairs 246 near static median/P95 [0.10406011 1.26299043] all median/P95 [0.48823888 4.25100215]
+previous09d valid pairs 1460 near static median/P95 [0.06463136 0.24198236] all median/P95 [0.10550639 1.10393943]
+09d valid pairs 1460 near static median/P95 [0.06463136 0.24198236] all median/P95 [0.10550639 1.10393943]

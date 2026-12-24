@@ -1,0 +1,3 @@
+0.35 ready 20 within tolerance 20 worst [9.50380702 5.07887082 0.02035177]
+1.0 ready 20 within tolerance 20 worst [8.72666849 5.98683885 0.00964458]
+3.34 ready 0 within tolerance 0 worst -

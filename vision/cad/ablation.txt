@@ -1,0 +1,6 @@
+raw fail 0 before 4.39 after [3.84 7.5 ]
+gamma fail 0 before 4.39 after [3.81 7.82]
+log fail 0 before 4.39 after [3.78 7.45]
+clahe fail 0 before 4.39 after [3.1  7.64]
+retinex fail 0 before 4.39 after [3.95 8.26]
+full fail 0 before 4.39 after [3.44 8.1 ]

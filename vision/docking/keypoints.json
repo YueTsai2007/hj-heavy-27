@@ -1,0 +1,58 @@
+[
+  {
+    "name": "face_left",
+    "xyz_mm": [
+      -73.4,
+      -2.0,
+      0.0
+    ]
+  },
+  {
+    "name": "face_upper_left",
+    "xyz_mm": [
+      -38.4,
+      62.5,
+      0.0
+    ]
+  },
+  {
+    "name": "face_upper_right",
+    "xyz_mm": [
+      35.0,
+      64.5,
+      0.0
+    ]
+  },
+  {
+    "name": "face_right",
+    "xyz_mm": [
+      73.3,
+      1.9,
+      0.0
+    ]
+  },
+  {
+    "name": "face_lower_right",
+    "xyz_mm": [
+      38.4,
+      -62.5,
+      0.0
+    ]
+  },
+  {
+    "name": "face_lower_left",
+    "xyz_mm": [
+      -35.0,
+      -64.6,
+      0.0
+    ]
+  },
+  {
+    "name": "rib_junction",
+    "xyz_mm": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  }
+]
