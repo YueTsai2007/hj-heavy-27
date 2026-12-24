@@ -52,7 +52,7 @@ class InlayObs:
     slot_id: int  # 1..6
     uv: np.ndarray  # (2,) subpixel centroid in image space (undistorted if D!=0)
     conf: float
-    source: str  # 'roi_net' | 'sector_cv'
+    source: str  # 'roi_net' | 'sector_cv' | 'silhouette'
 
 
 @dataclass
@@ -172,6 +172,47 @@ def _left_update_rvec(rvec: np.ndarray, dr: np.ndarray) -> np.ndarray:
     R_inc, _ = cv.Rodrigues(dr)
     r_new, _ = cv.Rodrigues(R_inc @ R_cur)
     return r_new.ravel()
+
+
+def _silhouette_system(
+    polygons: List[np.ndarray], observed: np.ndarray, rv: np.ndarray, tv: np.ndarray, K: np.ndarray,
+) -> Tuple[np.ndarray, np.ndarray] | None:
+    """Centroid and sqrt(area) residuals and their additive Rodrigues/translation Jacobian."""
+    vertices = np.vstack(polygons)
+    lengths = [len(p) for p in polygons]
+    ends = np.cumsum(lengths)
+    starts = ends - lengths
+    following = np.arange(len(vertices)) + 1
+    following[ends - 1] = starts
+
+    uv, jac = cv.projectPoints(vertices, rv, tv, K, None)
+    uv = uv.reshape(-1, 2)
+    # Center each polygon before computing signed area and first moments.
+    local = uv - np.repeat(observed[:, :2], lengths, axis=0)
+    other = local[following]
+    cross = local[:, 0] * other[:, 1] - local[:, 1] * other[:, 0]
+    twice_area = np.add.reduceat(cross, starts)
+    if np.any(np.abs(twice_area) < 1):
+        return None
+    numerator = np.add.reduceat((local + other) * cross[:, None], starts, axis=0)
+    offset = numerator / (3 * twice_area[:, None])
+    # Express area residuals in pixels via the equivalent side length.
+    side = np.sqrt(np.abs(twice_area) / 2)
+    residual = np.column_stack([offset, side - np.sqrt(observed[:, 2])])
+    deriv = jac[:, :6].reshape(-1, 2, 6)
+    d_other = deriv[following]
+    d_cross = (
+        deriv[:, 0] * other[:, 1:2] - deriv[:, 1] * other[:, :1]
+        + d_other[:, 1] * local[:, :1] - d_other[:, 0] * local[:, 1:2]
+    )
+    d_area = np.add.reduceat(d_cross, starts, axis=0)
+    d_num = np.add.reduceat(
+        (deriv + d_other) * cross[:, None, None] + (local + other)[:, :, None] * d_cross[:, None],
+        starts, axis=0,
+    )
+    d_center = (d_num / 3 - offset[:, :, None] * d_area[:, None]) / twice_area[:, None, None]
+    d_side = 0.5 * side[:, None] * d_area / twice_area[:, None]
+    return residual, np.concatenate([d_center, d_side[:, None]], axis=1).reshape(-1, 6)
 
 
 class GeometricRefiner:
@@ -799,6 +840,76 @@ class GeometricRefiner:
                 kept.append(e)
         return kept
 
+    def _fit_inlay_silhouettes(
+        self, image: np.ndarray, origin: np.ndarray, inlays: Dict[int, InlayObs],
+        rvec: np.ndarray, tvec: np.ndarray, K: np.ndarray, span: float,
+    ) -> Tuple[np.ndarray, np.ndarray, Dict[int, InlayObs], float] | None:
+        """Resolve near-frontal yaw using the projected area of sloped lamp faces.
+
+        Work in undistorted full-resolution pixels. Only accept isolated, complete
+        components whose areas and centroids agree with a single rigid CAD pose.
+        """
+        radius = int(np.ceil(0.26 * span))
+        slots = []
+        measurements = []
+        for slot, obs in inlays.items():
+            x, y = np.rint(obs.uv - origin).astype(int)
+            if min(x, y, image.shape[1] - 1 - x, image.shape[0] - 1 - y) < radius:
+                continue
+            patch = image[y - radius : y + radius + 1, x - radius : x + radius + 1]
+            peak = patch[radius, radius]
+            background = np.median(patch)
+            if peak - background < 40:
+                continue
+            mask = (patch > background + 0.75 * (peak - background)).astype(np.uint8)
+            _, labels, stats, centers = cv.connectedComponentsWithStats(mask)
+            label = labels[radius, radius]
+            left, top, w, h, area = stats[label]
+            if min(left, top) == 0 or max(left + w, top + h) >= len(patch) or area < 80:
+                continue
+            polygon = _fast_project(self.geom.inlays[slot].polygon_mm, rvec, tvec, K)
+            expected = cv.contourArea(polygon.astype(np.float32))
+            if not 0.65 * expected <= area <= 1.35 * expected:
+                continue
+            center = centers[label] + [x - radius, y - radius] + origin
+            if np.linalg.norm(center - obs.uv) > 0.04 * span:
+                continue
+            slots.append(slot)
+            measurements.append([*center, area])
+
+        if len(slots) < 4:
+            return None
+        observed = np.array(measurements)
+        polygons = [self.geom.inlays[k].polygon_mm for k in slots]
+        rv, tv = rvec.copy(), tvec.copy()
+        for _ in range(4):
+            projection = _silhouette_system(polygons, observed, rv, tv, K)
+            if projection is None:
+                return None
+            residual, jac = projection
+            if not np.isfinite(residual).all() or np.max(np.abs(residual)) > 0.06 * span:
+                return None
+            delta, _, rank, _ = np.linalg.lstsq(jac, -residual.ravel(), rcond=None)
+            if rank < 6 or np.linalg.norm(delta[:3]) > 0.2:
+                return None
+            rv += delta[:3]
+            tv += delta[3:]
+            if np.linalg.norm(delta) < 1e-4:
+                break
+        projection = _silhouette_system(polygons, observed, rv, tv, K)
+        if projection is None:
+            return None
+        residual, _ = projection
+        if not np.isfinite(residual).all() or np.max(np.abs(residual)) > 0.6 or tv[2] <= 50:
+            return None
+        # The centroid of a projected trapezoid differs from its CAD center.
+        centers = _fast_project(self.geom.inlay_centers_mm[np.array(slots) - 1], rv, tv, K)
+        corrected = {
+            k: InlayObs(k, center - offset[:2], inlays[k].conf, "silhouette")
+            for k, center, offset in zip(slots, centers, residual)
+        }
+        return rv, tv, corrected, float(np.sqrt(np.mean(residual**2)))
+
     def refine(
         self,
         image_bgr: np.ndarray,
@@ -1005,6 +1116,14 @@ class GeometricRefiner:
                     prior_pose=prior_pose, has_roi_net=has_net,
                 )
                 refined_img = _fast_project(self.geom.keypoints7_mm, rvec, tvec, K_use, D_use)
+
+        if use_calib and not has_dist and has_net and len(inlays) >= 4 and span >= 60:
+            fit = self._fit_inlay_silhouettes(max_ch_roi, roi_origin, inlays, rvec, tvec, K_use, span)
+            if fit is not None:
+                rv, tv, corrected, error = fit
+                projected = _fast_project(self.geom.keypoints7_mm, rv, tv, K_use)
+                if _is_valid_hex7(projected, seed):
+                    rvec, tvec, refined_img, inlays, rmse = rv, tv, projected, corrected, error
 
         # Final sanity gate on viewing angle & shift.
         R_final, _ = cv.Rodrigues(rvec)

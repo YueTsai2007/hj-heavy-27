@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 from collections import Counter
 from pathlib import Path
@@ -96,9 +97,17 @@ def run_point_stress():
     return summary
 
 
-def run_rendered_closed_loop(mode: str = "hybrid", focal: float = 540.0):
+def run_rendered_closed_loop(
+    mode: str = "hybrid", focal: float = 540.0, *, observations: str = "vision",
+    mirrored: bool = False, trace_dir: Path | None = None,
+):
     """True closed-loop rendered-image docking: every frame is live-rendered from 3D CAD meshes."""
-    print(f"\n=== Rendered-Image Docking (mode={mode}, focal={focal}) ===")
+    side = "mirror" if mirrored else "original"
+    print(f"\n=== Rendered-Image Docking ({mode}, focal={focal}, {observations}, {side}) ===")
+    if observations not in ("vision", "truth", "truth_inlays", "truth_points"):
+        raise ValueError(f"Unknown observation source: {observations}")
+    if trace_dir is not None:
+        trace_dir.mkdir(parents=True, exist_ok=True)
     geom = load_station_geometry()
     renderer = StationRenderer(geom=geom)
     refiner = GeometricRefiner(geom=geom, mode=mode, mask_hud=False, device="cpu")
@@ -122,6 +131,9 @@ def run_rendered_closed_loop(mode: str = "hybrid", focal: float = 540.0):
     results = []
     try:
         for ci, (init, exp, installed, do_drop) in enumerate(cases):
+            if mirrored:
+                init = [init[0], -init[1], -init[2]]
+            trace = []
             ctrl = DockV4(cam, goal, geom=geom)
             est = PoseEstimatorV4(cam, est_size)
             truth = _planar_se3(*init)
@@ -171,6 +183,13 @@ def run_rendered_closed_loop(mode: str = "hybrid", focal: float = 540.0):
                         points=ref.points,
                         inlays={k: [float(v.uv[0]), float(v.uv[1]), float(v.conf)] for k, v in ref.inlays.items()},
                     )
+                    # Replace only the measurements entering DockV4. Keep the
+                    # same EKF, visibility, confidence, dropout and tracking logic.
+                    if observations in ("truth", "truth_points"):
+                        res["points"] = r_out["keypoints_uv"]
+                    if observations in ("truth", "truth_inlays"):
+                        for slot, measurement in res["inlays"].items():
+                            measurement[:2] = r_out["inlay_centers_uv"][slot - 1]
                 else:
                     streak = 0
                     est.step(None, None, confirmed=False, dt=1 / 30)
@@ -178,11 +197,22 @@ def run_rendered_closed_loop(mode: str = "hybrid", focal: float = 540.0):
 
                 out = ctrl.step(res, i / 30.0, i / 30.0 + 0.030)
                 states[out["state"]] += 1
+                if trace_dir is not None:
+                    trace.append({
+                        "frame": i,
+                        "state": out["state"],
+                        "truth_mm_rad": pose_error_3dof(truth).tolist(),
+                        "estimate_mm_rad": out["error"],
+                        "ready": bool(out["ready"]),
+                    })
                 v = np.asarray(out["velocity"], dtype=np.float64)
                 if out["ready"]:
                     break
                 truth = _planar_se3(*(-v / 30.0)) @ truth
 
+            if trace_dir is not None:
+                path = trace_dir / f"{observations}_{side}_{ci}.json"
+                path.write_text(json.dumps(trace, allow_nan=False), encoding="utf-8")
             err = pose_error_3dof(truth)
             within = bool(np.all(np.abs(err) <= [10.0, 8.0, np.deg2rad(1.5)]))
             print(
@@ -193,6 +223,9 @@ def run_rendered_closed_loop(mode: str = "hybrid", focal: float = 540.0):
             results.append(
                 {
                     "init": init,
+                    "observations": observations,
+                    "mirrored": mirrored,
+                    "false_ready": bool(out["ready"] and not within),
                     "focal_px": focal,
                     "initial_in_view": initial_in_view,
                     "controller_states": dict(states),
@@ -211,8 +244,24 @@ def run_rendered_closed_loop(mode: str = "hybrid", focal: float = 540.0):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--diagnostics", type=Path, help="Write original and mirrored measurement ablations here",
+    )
+    args = parser.parse_args()
     cv.setNumThreads(1)
-    torch.set_num_threads(4)
+    torch.set_num_threads(1 if args.diagnostics else 4)
+    if args.diagnostics:
+        results = []
+        for source in ("vision", "truth", "truth_inlays", "truth_points"):
+            for mirrored in (False, True):
+                results.extend(run_rendered_closed_loop(
+                    observations=source, mirrored=mirrored, trace_dir=args.diagnostics,
+                ))
+        (args.diagnostics / "summary.json").write_text(
+            json.dumps(results, indent=2, allow_nan=False), encoding="utf-8"
+        )
+        return
     p = run_point_stress()
     r = run_rendered_closed_loop("hybrid")
     (EVAL_DIR / "eval_docking_results.json").write_text(

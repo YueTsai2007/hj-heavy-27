@@ -247,3 +247,52 @@ def test_large_roi_correction_requires_segmentation_support():
     assert _validated_roi_seed(prediction, coarse, xy) is None
     cv.fillConvexPoly(mask, np.rint(points[:6]).astype(np.int32), 1)
     np.testing.assert_allclose(_validated_roi_seed(prediction, coarse, xy), points, atol=1e-4)
+
+
+def test_silhouette_jacobian():
+    from vision.v4.refiner import _silhouette_system
+
+    geom = load_station_geometry()
+    polygons = [geom.inlays[k].polygon_mm for k in (1, 3, 5)]
+    K = np.array([[540., 0., 223.5], [0., 540., 223.5], [0., 0., 1.]])
+    pose = np.array([3.1, 0.06, -0.2, -10., 5., 710.])
+    observed = np.array([[210., 150., 360.], [275., 260., 325.], [160., 250., 340.]])
+
+    def system(p):
+        return _silhouette_system(polygons, observed, p[:3], p[3:], K)
+
+    _, analytic = system(pose)
+    for index, step in enumerate(np.eye(6) * 1e-5):
+        numerical = (system(pose + step)[0] - system(pose - step)[0]) / 2e-5
+        np.testing.assert_allclose(analytic[:, index], numerical.ravel(), atol=1e-5)
+
+
+def test_silhouette_fit_rejects_clutter_and_recovers_oblique_lamps():
+    from vision.v4.cad_model import S_LM_TO_RENDER
+
+    geom = load_station_geometry()
+    renderer = StationRenderer(geom=geom)
+    refiner = GeometricRefiner(geom=geom, mode="geometric")
+    camera = np.eye(4)
+    camera[:3, :3] = S_LM_TO_RENDER.T
+    camera[2, 3] = -0.66
+    try:
+        frame = renderer.render(dict(world_to_camera=camera.tolist(), focal=540., installed=[],
+                                     powers=[1.] * 6, exposure=0.2))
+    finally:
+        renderer.close()
+    image = frame["bgr"].max(axis=2).astype(np.float32)
+    inlays = {k + 1: InlayObs(k + 1, uv, 0.9, "roi_net")
+              for k, uv in enumerate(frame["inlay_centers_uv"])}
+    K = np.array([[540., 0., 223.5], [0., 540., 223.5], [0., 0., 1.]])
+    rv = np.array([np.pi, 0., 0.05])
+    tv = np.array([0., 0., 661.])
+    fit = refiner._fit_inlay_silhouettes(image, np.zeros(2), inlays, rv, tv, K, 120.)
+    assert fit is not None
+    rvec, tvec, corrected, _ = fit
+    # The upper lamp merges with a reflection in this exposure.
+    assert 1 not in corrected
+    assert len(corrected) >= 4
+    points = project_points(geom.keypoints7_mm, rvec, tvec, K)
+    np.testing.assert_allclose(points, frame["keypoints_uv"], atol=0.3)
+    assert refiner._fit_inlay_silhouettes(np.zeros_like(image), np.zeros(2), inlays, rv, tv, K, 120.) is None

@@ -45,13 +45,16 @@
         95.0,
         0.14
       ],
+      "observations": "vision",
+      "mirrored": false,
+      "false_ready": false,
       "focal_px": 540.0,
       "initial_in_view": true,
       "controller_states": {
         "LOST": 1,
         "VERIFY": 2,
-        "ALIGN": 9,
-        "APPROACH": 88,
+        "ALIGN": 6,
+        "APPROACH": 86,
         "SETTLE": 14,
         "ALIGNED": 1
       },
@@ -59,12 +62,12 @@
       "units": 6,
       "dropout": false,
       "ready": true,
-      "frames": 115,
-      "within_tol": false,
+      "frames": 110,
+      "within_tol": true,
       "final_err_mm_rad": [
-        5.504394927234614,
-        -9.388118925154906,
-        0.012692151217434791
+        9.722751784396227,
+        -0.16099542113828452,
+        0.0011523072047698994
       ]
     },
     {
@@ -73,26 +76,29 @@
         -110.0,
         -0.16
       ],
+      "observations": "vision",
+      "mirrored": false,
+      "false_ready": false,
       "focal_px": 540.0,
       "initial_in_view": true,
       "controller_states": {
         "LOST": 1,
         "VERIFY": 2,
-        "ALIGN": 7,
-        "APPROACH": 93,
-        "SETTLE": 66,
+        "ALIGN": 10,
+        "APPROACH": 76,
+        "SETTLE": 14,
         "ALIGNED": 1
       },
       "exposure": 0.8,
       "units": 3,
       "dropout": false,
       "ready": true,
-      "frames": 170,
+      "frames": 104,
       "within_tol": true,
       "final_err_mm_rad": [
-        0.9261392572132234,
-        -7.1896712464905725,
-        0.007922146659225002
+        9.55827014987442,
+        -0.956781097904802,
+        -0.000655162817709481
       ]
     },
     {
@@ -101,27 +107,28 @@
         -60.0,
         0.1
       ],
+      "observations": "vision",
+      "mirrored": false,
+      "false_ready": false,
       "focal_px": 540.0,
       "initial_in_view": true,
       "controller_states": {
         "LOST": 12,
-        "VERIFY": 6,
-        "APPROACH": 115,
-        "ALIGN": 1,
-        "JUMP": 1,
-        "SETTLE": 27,
+        "VERIFY": 4,
+        "APPROACH": 99,
+        "SETTLE": 14,
         "ALIGNED": 1
       },
       "exposure": -1.6,
       "units": 6,
       "dropout": true,
       "ready": true,
-      "frames": 163,
+      "frames": 130,
       "within_tol": true,
       "final_err_mm_rad": [
-        3.452187052165334,
-        -4.287837943636222,
-        0.0045252570036843544
+        9.639518639618606,
+        -0.5309511463641345,
+        0.0004374268881687788
       ]
     },
     {
@@ -130,26 +137,29 @@
         80.0,
         -0.12
       ],
+      "observations": "vision",
+      "mirrored": false,
+      "false_ready": false,
       "focal_px": 540.0,
       "initial_in_view": true,
       "controller_states": {
         "LOST": 1,
         "VERIFY": 2,
-        "ALIGN": 8,
-        "APPROACH": 111,
-        "SETTLE": 125,
+        "ALIGN": 6,
+        "APPROACH": 67,
+        "SETTLE": 14,
         "ALIGNED": 1
       },
       "exposure": 0.2,
       "units": 0,
       "dropout": false,
       "ready": true,
-      "frames": 248,
-      "within_tol": false,
+      "frames": 91,
+      "within_tol": true,
       "final_err_mm_rad": [
-        -1.833113436113593,
-        -13.268229943113436,
-        0.016810398355549244
+        9.699979017984173,
+        2.1795283204182923,
+        -0.002169997178752215
       ]
     },
     {
@@ -158,26 +168,29 @@
         115.0,
         0.17
       ],
+      "observations": "vision",
+      "mirrored": false,
+      "false_ready": false,
       "focal_px": 540.0,
       "initial_in_view": true,
       "controller_states": {
         "LOST": 12,
         "VERIFY": 4,
-        "ALIGN": 12,
-        "APPROACH": 120,
-        "SETTLE": 52,
+        "ALIGN": 9,
+        "APPROACH": 100,
+        "SETTLE": 14,
         "ALIGNED": 1
       },
       "exposure": 0.9,
       "units": 3,
       "dropout": true,
       "ready": true,
-      "frames": 201,
-      "within_tol": false,
+      "frames": 140,
+      "within_tol": true,
       "final_err_mm_rad": [
-        1.2979562807954363,
-        -11.41677335596245,
-        0.015060025706199964
+        9.657455595509859,
+        -0.06378373976603798,
+        0.00042733689834764156
       ]
     }
   ]
