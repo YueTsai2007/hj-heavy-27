@@ -262,11 +262,13 @@ class GeometricRefiner:
         roi_weights: Path | None = None,
         mask_hud: bool = False,
         device: str = "cpu",
+        protect_seed: bool = False,
     ):
         if mode not in ("hybrid", "geometric"):
             raise ValueError(f"Unsupported mode: {mode}")
         self.geom = geom if geom is not None else load_station_geometry()
         self.mode = mode
+        self.protect_seed = protect_seed
         self.mask_hud = mask_hud
         self.roi_net: Optional[ROIRefinerPredictor] = None
         if mode == "hybrid":
@@ -1012,7 +1014,7 @@ class GeometricRefiner:
 
         # Retain independent evidence before the network seed drives IPPE and LM.
         front_edges = []
-        if not use_calib and roi_net_pts is not None and _is_valid_hex7(coarse):
+        if self.protect_seed and not use_calib and roi_net_pts is not None and _is_valid_hex7(coarse):
             front_edges = _extract_edges_shifted(coarse, 16, 9.5)
 
         # Stage 2b: Generate IPPE pose hypotheses from current seed.

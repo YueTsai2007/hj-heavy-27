@@ -27,7 +27,9 @@ for name in ['approach','crossing','glare']:
     if model == 'v3':
         tracker = StationTracker(size,fps,mode='realtime')
     else:
-        tracker = StationTrackerV4(size,fps=fps,mode='hybrid',mask_hud=True,device='cpu')
+        # 'current' in arena v1 refers to bcd116ac, before the default was restored.
+        options = dict(protect_seed=True, fusion='legacy') if model == 'current' else {}
+        tracker = StationTrackerV4(size,fps=fps,mode='hybrid',mask_hud=True,device='cpu', **options)
     with (out/f'{name}-{model}.jsonl').open('w') as f:
         for i in range(int(cap.get(7))):
             ok,im = cap.read()

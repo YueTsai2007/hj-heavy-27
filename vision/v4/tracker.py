@@ -80,11 +80,16 @@ class StationTrackerV4:
         smooth_2d: bool = False,
         device: str | None = None,
         max_lost_searches: int = 2,
+        protect_seed: bool = False,
+        fusion: str = "off",
     ):
         if not (0.0 < fps < 1000.0):
             raise ValueError(f"Invalid frame rate: {fps}")
         self.size = (int(size[0]), int(size[1]))
         self.fps = float(fps)
+        if fusion not in ("off", "legacy"):
+            raise ValueError(f"Unknown fusion mode: {fusion}")
+        self.fusion = fusion
         self.mode = mode
         self.mask_hud = mask_hud
         self.smooth_2d = smooth_2d
@@ -94,6 +99,7 @@ class StationTrackerV4:
         self.detector = CoarseDetector(stage1_weights, device=device, max_lost_searches=max_lost_searches)
         self.refiner = GeometricRefiner(
             geom=self.geom,
+            protect_seed=protect_seed,
             mode=mode,
             roi_weights=roi_weights,
             mask_hud=mask_hud,
@@ -163,6 +169,8 @@ class StationTrackerV4:
         ms_ref = 0.0
         ms_pose = 0.0
         out_pts = None
+        measurement = None
+        flow_weight = 0.0
         raw_coarse = coarse_pts
         inlay_dict: Dict[int, list] = {}
         edge_count = 0
@@ -206,9 +214,11 @@ class StationTrackerV4:
                 for k, v in ref.inlays.items()
             }
 
+            measurement = out_pts
             # LK already compensates motion. Fuse only verified flow, never the
             # stale search fallback, and keep calibrated pose measurements intact.
-            if self.pose_est is None and self.mode == "hybrid" and flow_pts is not None and self.miss_age == 0:
+            if (self.fusion == "legacy" and self.pose_est is None and self.mode == "hybrid"
+                    and flow_pts is not None and self.miss_age == 0):
                 span = max(24., float(np.ptp(out_pts[:6, 0])))
                 disagreement = np.linalg.norm(flow_pts - out_pts, axis=1).max() / span
                 if disagreement < 0.25:
@@ -216,6 +226,7 @@ class StationTrackerV4:
                     fused = fit_planar_hex7(flow_pts + min(gain, 1.) * (out_pts - flow_pts), self.hex_xy_mm)
                     if fused is not None:
                         out_pts = fused
+                        flow_weight = 1. - min(gain, 1.)
 
             if self.smooth_2d and self.last_smooth_pts is not None:
                 # Optional display-only mild smoothing (disabled by default for zero control lag).
@@ -290,6 +301,9 @@ class StationTrackerV4:
             "score": float(score),
             "points": out_pts,
             "raw_coarse_points": raw_coarse,
+            "measurement": measurement,
+            "flow_pts": flow_pts,
+            "flow_weight": flow_weight,
             "roi_net_points": roi_net_pts,
             "inlays": inlay_dict,
             "edges": edges_out,
