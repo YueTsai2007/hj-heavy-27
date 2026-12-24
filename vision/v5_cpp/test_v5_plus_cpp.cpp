@@ -1,3 +1,4 @@
+#include "search_budget.hpp"
 #include "geometry_refiner.hpp"
 #include "pose_ekf.hpp"
 #include "pose_filter.hpp"
@@ -229,6 +230,14 @@ static void test_geometry_refiner(const Station& st) {
 int main(int argc, char** argv) try {
     if (argc < 2) throw std::runtime_error("test_v5_plus_cpp geometry.json");
     Station st(argv[1]);
+    SearchBudget budget;
+    cv::Mat dark(80,160,CV_8UC3,cv::Scalar::all(10));
+    cv::Mat bright(80,160,CV_8UC3,cv::Scalar::all(110));
+    check(!budget.restart(dark,false,3),"initialize search budget");
+    check(!budget.restart(dark,false,4),"no repeat on stationary background");
+    check(budget.restart(bright,false,5),"cut restarts search");
+    check(!budget.restart(dark,false,6),"respect cooldown");
+    check(!budget.restart(bright,true,0),"ignore cuts during tracking");
     test_geometry_refiner(st);
     test_ekf();
     test_pose_filter(st);

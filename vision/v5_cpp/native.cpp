@@ -1,3 +1,4 @@
+#include "search_budget.hpp"
 #include "geometry_refiner.hpp"
 #include "pose_ekf.hpp"
 #include "pose_filter.hpp"
@@ -188,11 +189,14 @@ int main(int argc, char** argv) try {
     Pixels prior;
     int frame = 0, miss = 0, search = 0;
     int scan = 0;
+    SearchBudget search_budget;
     const int hud_len = std::max(25, int(std::min(w, h) * 0.08) | 1);
     std::cout << std::setprecision(12);
     do {
         const auto start = std::chrono::steady_clock::now();
         const bool local = !prior.empty();
+        const bool restart = m5 && search_budget.restart(image,local,miss);
+        if (restart) scan = search = 0;
         const double span = local ? cv::norm(prior[3] - prior[0]) : 0;
         cv::Rect roi;
         if (local) {
@@ -211,7 +215,7 @@ int main(int argc, char** argv) try {
         // Extra views only on detector misses. Never relax the downstream evidence gate.
         // Keep cold-start coverage. Once lost, continue the primary rotating
         // tile search without repeated bursts of three extra network calls.
-        const bool budget = m5 ? (local || miss < 3) : (local || miss < 3 || miss % 4 == 0);
+        const bool budget = m5 ? (local || miss < 3 || restart) : (local || miss < 3 || miss % 4 == 0);
         if (recover && hits.empty() && budget) {
             if (local) {
                 ++calls;
@@ -222,7 +226,7 @@ int main(int argc, char** argv) try {
                     {.5,.5,1}, {.75,.5,1}, {.25,.5,1},
                     {.5,.3,.60}, {.8,.3,.60}, {.2,.3,.60},
                     {.5,.7,.60}, {.8,.7,.60}, {.2,.7,.60}};
-                const int attempts = m5 && miss ? 1 : 3;
+                const int attempts = m5 && miss && !restart ? 1 : 3;
                 for (int i = 0; i < attempts && hits.empty(); ++i) {
                     const auto& v = views[scan];
                     scan = (scan + 1) % 9;
