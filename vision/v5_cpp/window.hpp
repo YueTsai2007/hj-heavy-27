@@ -3,10 +3,11 @@
 #include <deque>
 
 namespace v5 {
+
 struct Result {
     Pose pose;
-    int slots=0, samples=0, frames=0, tracks=0;
-    bool refined=false;
+    int slots = 0, samples = 0, frames = 0, tracks = 0;
+    bool refined = false;
 };
 
 // Causal optimization in distorted image coordinates. The Station must outlive this object.
@@ -19,6 +20,7 @@ class Window {
         Pixels anchor;
         std::vector<Edge> edges;
         std::vector<Flow> flow;
+        int slots = 0;
     };
     const Station& model;
     Camera camera;
@@ -27,12 +29,15 @@ class Window {
     std::deque<Frame> frames;
     cv::Mat previous;
     std::deque<cv::Point2d> centers;
-    int measure(Frame&,const cv::Mat&,int) const;
-    void track(Frame&,const cv::Mat&) const;
+    int measure(Frame&, const cv::Mat& gray, int exclude, const cv::Mat& hud_mask) const;
+    void track(Frame&, const cv::Mat& gray) const;
     bool optimize();
 public:
-    Window(const Station&,const Camera&);
+    Window(const Station&, const Camera&);
     void reset();
-    Result step(const cv::Mat& gray,const Pose& seed,int exclude=0);
+    Result step(const cv::Mat& gray, const Pose& seed, int exclude = 0,
+                const cv::Mat& hud_mask = cv::Mat(), int max_window = 5,
+                int min_slots = 3, int min_samples = 26);
 };
-}
+
+}  // namespace v5
