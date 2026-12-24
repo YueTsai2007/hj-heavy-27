@@ -128,9 +128,9 @@ def main(n_frames: int = 200) -> None:
                     rec[f"{tag}_r_deg"] = _rot_err_deg(rv, gt_rv)
                     rec[f"{tag}_flip"] = int(_rot_err_deg(rv, gt_rv) > 25.0)
                 else:
-                    rec[f"{tag}_t_mm"] = float("nan")
-                    rec[f"{tag}_r_deg"] = float("nan")
-                    rec[f"{tag}_flip"] = 0
+                    rec[f"{tag}_t_mm"] = None
+                    rec[f"{tag}_r_deg"] = None
+                    rec[f"{tag}_flip"] = None
             records.append(rec)
             if (i + 1) % 50 == 0:
                 print(f"Evaluated {i+1}/{n_frames} ({time.perf_counter()-t0:.1f}s)", flush=True)
@@ -142,9 +142,10 @@ def main(n_frames: int = 200) -> None:
         for tag in ("raw", "v4_geo", "v4_hyb"):
             c = [r[f"{tag}_c_px"] for r in rows]
             o = [r[f"{tag}_o_px"] for r in rows]
-            t = [r[f"{tag}_t_mm"] for r in rows if np.isfinite(r[f"{tag}_t_mm"])]
-            rot = [r[f"{tag}_r_deg"] for r in rows if np.isfinite(r[f"{tag}_r_deg"])]
-            flips = sum(r[f"{tag}_flip"] for r in rows)
+            valid = [r for r in rows if r[f"{tag}_r_deg"] is not None]
+            t = [r[f"{tag}_t_mm"] for r in valid]
+            rot = [r[f"{tag}_r_deg"] for r in valid]
+            flips = sum(r[f"{tag}_flip"] for r in valid)
             extra = ""
             if tag == "v4_geo":
                 extra = f" | edges={np.mean([r['g_edges'] for r in rows]):.1f} inl={np.mean([r['g_inlays'] for r in rows]):.1f}"
@@ -152,7 +153,7 @@ def main(n_frames: int = 200) -> None:
                 extra = f" | edges={np.mean([r['h_edges'] for r in rows]):.1f} inl={np.mean([r['h_inlays'] for r in rows]):.1f}"
             print(
                 f"  {tag:<7}: c_med={np.median(c):4.2f}px o_med={np.median(o):4.2f}px o_p95={np.percentile(o,95):5.2f}px | "
-                f"t_med={np.median(t):5.1f}mm r_med={np.median(rot):4.2f}deg flips={flips}/{len(rows)}{extra}"
+                f"t_med={np.median(t):5.1f}mm r_med={np.median(rot):4.2f}deg flips={flips}/{len(valid)}{extra}"
             )
 
     _print_group("ALL UNSEEN SYNTHETIC", records)
@@ -160,7 +161,7 @@ def main(n_frames: int = 200) -> None:
         for val in sorted({r[key] for r in records}):
             _print_group(f"{key}={val}", [r for r in records if r[key] == val])
 
-    (EVAL_DIR / "eval_synthetic_results.json").write_text(json.dumps(records, indent=1), encoding="utf-8")
+    (EVAL_DIR / "eval_synthetic_results.json").write_text(json.dumps(records, indent=1, allow_nan=False), encoding="utf-8")
 
 
 if __name__ == "__main__":

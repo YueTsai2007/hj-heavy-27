@@ -1,0 +1,184 @@
+{
+  "point_stress": {
+    "0.35": {
+      "ready": 20,
+      "within_tol": 20,
+      "worst": [
+        9.93418678142841,
+        5.717656343574973,
+        0.019092390331878588
+      ]
+    },
+    "1.0": {
+      "ready": 20,
+      "within_tol": 20,
+      "worst": [
+        8.166596798540633,
+        2.967700542868407,
+        0.008441129256834611
+      ]
+    },
+    "2.0": {
+      "ready": 0,
+      "within_tol": 0,
+      "worst": null
+    },
+    "3.34": {
+      "ready": 0,
+      "within_tol": 0,
+      "worst": null
+    },
+    "wheel_slip": {
+      "ready": true,
+      "frames": 124,
+      "final_err": [
+        8.407407676226452,
+        0.1642004962337742,
+        0.0035093924994161352
+      ]
+    }
+  },
+  "rendered_closed_loop": [
+    {
+      "init": [
+        260.0,
+        95.0,
+        0.14
+      ],
+      "focal_px": 540.0,
+      "initial_in_view": true,
+      "controller_states": {
+        "LOST": 1,
+        "VERIFY": 2,
+        "ALIGN": 9,
+        "APPROACH": 88,
+        "SETTLE": 14,
+        "ALIGNED": 1
+      },
+      "exposure": -0.4,
+      "units": 6,
+      "dropout": false,
+      "ready": true,
+      "frames": 115,
+      "within_tol": false,
+      "final_err_mm_rad": [
+        5.504394927234614,
+        -9.388118925154906,
+        0.012692151217434791
+      ]
+    },
+    {
+      "init": [
+        180.0,
+        -110.0,
+        -0.16
+      ],
+      "focal_px": 540.0,
+      "initial_in_view": true,
+      "controller_states": {
+        "LOST": 1,
+        "VERIFY": 2,
+        "ALIGN": 7,
+        "APPROACH": 93,
+        "SETTLE": 66,
+        "ALIGNED": 1
+      },
+      "exposure": 0.8,
+      "units": 3,
+      "dropout": false,
+      "ready": true,
+      "frames": 170,
+      "within_tol": true,
+      "final_err_mm_rad": [
+        0.9261392572132234,
+        -7.1896712464905725,
+        0.007922146659225002
+      ]
+    },
+    {
+      "init": [
+        320.0,
+        -60.0,
+        0.1
+      ],
+      "focal_px": 540.0,
+      "initial_in_view": true,
+      "controller_states": {
+        "LOST": 12,
+        "VERIFY": 6,
+        "APPROACH": 115,
+        "ALIGN": 1,
+        "JUMP": 1,
+        "SETTLE": 27,
+        "ALIGNED": 1
+      },
+      "exposure": -1.6,
+      "units": 6,
+      "dropout": true,
+      "ready": true,
+      "frames": 163,
+      "within_tol": true,
+      "final_err_mm_rad": [
+        3.452187052165334,
+        -4.287837943636222,
+        0.0045252570036843544
+      ]
+    },
+    {
+      "init": [
+        150.0,
+        80.0,
+        -0.12
+      ],
+      "focal_px": 540.0,
+      "initial_in_view": true,
+      "controller_states": {
+        "LOST": 1,
+        "VERIFY": 2,
+        "ALIGN": 8,
+        "APPROACH": 111,
+        "SETTLE": 125,
+        "ALIGNED": 1
+      },
+      "exposure": 0.2,
+      "units": 0,
+      "dropout": false,
+      "ready": true,
+      "frames": 248,
+      "within_tol": false,
+      "final_err_mm_rad": [
+        -1.833113436113593,
+        -13.268229943113436,
+        0.016810398355549244
+      ]
+    },
+    {
+      "init": [
+        300.0,
+        115.0,
+        0.17
+      ],
+      "focal_px": 540.0,
+      "initial_in_view": true,
+      "controller_states": {
+        "LOST": 12,
+        "VERIFY": 4,
+        "ALIGN": 12,
+        "APPROACH": 120,
+        "SETTLE": 52,
+        "ALIGNED": 1
+      },
+      "exposure": 0.9,
+      "units": 3,
+      "dropout": true,
+      "ready": true,
+      "frames": 201,
+      "within_tol": false,
+      "final_err_mm_rad": [
+        1.2979562807954363,
+        -11.41677335596245,
+        0.015060025706199964
+      ]
+    }
+  ]
+}
