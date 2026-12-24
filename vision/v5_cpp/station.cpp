@@ -20,6 +20,9 @@ Station::Station(const std::string& path) {
     for (auto slot:fs["inlays"]) {
         auto& poly=inlays.at(int(slot["slot_id"])-1);
         if (!poly.empty()) throw std::runtime_error("Duplicate slot");
+        const auto index=int(slot["slot_id"])-1;
+        normals[index]=cv::Vec3d(readPoint(slot["normal"]));
+        centers[index]=cv::Vec3d(readPoint(slot["center_mm"]));
         for (auto p:slot["polygon_mm"]) poly.push_back(readPoint(p));
     }
     for (auto& poly:inlays) if (poly.size()<3) throw std::runtime_error("Missing slot");

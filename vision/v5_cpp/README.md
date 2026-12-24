@@ -1,4 +1,4 @@
-# V5 C++ 第一阶段
+# V5 C++ 几何与滑窗
 
 独立 C++17 几何库和命令行工具。读取 vision/v4/station_geometry.json 的七点及六块嵌条轮廓。输入已通过上游确认的有序七点。IPPE 生成平面候选，LM 细化，依据正深度、面朝方向及重投影残差筛选。连续帧的旋转惩罚最多相当于 0.5 像素。帧号跳变或估计失败时丢弃历史。近正视多解仍有不确定性。
 
@@ -29,4 +29,24 @@ Windows 多配置生成器将可执行文件放在 build/v5_cpp/Release/v5_pose.
 python vision/v5_cpp/verify.py build/v5_cpp/v5_pose review
 ```
 
-脚本只对比通过 Guard 的 Guided 观测。两段分别 253 和 1423 帧。使用同一组临时内参和相同的 Python OpenCV IPPE/LM 解算规则，验证平移与轮廓坐标的一致性。此测试不评价检测召回率、真实距离误差或整机帧率。尚未移植 YOLO、图像匹配、滑窗与控制层。不得用临时内参直接控制底盘。
+脚本只对比通过 Guard 的 Guided 观测。两段分别 253 和 1423 帧。使用同一组临时内参和相同的 Python OpenCV IPPE/LM 解算规则，验证平移与轮廓坐标的一致性。此测试不评价检测召回率、真实距离误差或整机帧率。尚未移植 YOLO、完整 Python Plus 和控制层。不得用临时内参直接控制底盘。
+
+## 第二阶段 · 实拍滑窗
+
+新增 v5_window，依赖 OpenCV video、videoio、imgproc、calib3d 和 core。按上文重新构建后，在仓库根目录执行以下命令。下载的源码包已包含两份 .obs，可跳过第一条。使用原录像文件名。
+
+```bash
+python vision/v5_cpp/inputs.py review
+build/v5_cpp/v5_window vision/v4/station_geometry.json f9e14c721dbaa29ba9a49a7323154c1c.mp4 < f9e.obs > f9e.dat
+build/v5_cpp/v5_window vision/v4/station_geometry.json f9e14c721dbaa29ba9a49a7323154c1c.mp4 --hold < f9e.obs > f9e--hold.dat
+build/v5_cpp/v5_window vision/v4/station_geometry.json 09d1eeafcef6452fb773adb4277a663a.mp4 < 09d.obs > 09d.dat
+build/v5_cpp/v5_window vision/v4/station_geometry.json 09d1eeafcef6452fb773adb4277a663a.mp4 --hold < 09d.obs > 09d--hold.dat
+python -m vision.v5_cpp.metrics f9e14c721dbaa29ba9a49a7323154c1c.mp4 09d1eeafcef6452fb773adb4277a663a.mp4
+python -m vision.v5_cpp.preview f9e14c721dbaa29ba9a49a7323154c1c.mp4 09d1eeafcef6452fb773adb4277a663a.mp4
+```
+
+最后两项依赖 Python V5 仓库，预览还需要 ffmpeg。输入与 v5_pose 相同，图像须与观测逐帧对齐，未确认帧只写编号。每行输出依次为帧号、微秒、窗口长度、有效槽数、法线点数、有效光流数、原始六维位姿、优化六维位姿。位姿顺序为 tx ty tz rx ry rz。窗口 0 表示回退到原始 PnP。只有帧号表示无位姿。库调用者遇到丢帧、拒绝或相机变更应重置窗口，相机内参改变需重建对象。
+
+算法从每块嵌条向内寻找正梯度极值，抛物线插值。至少三槽、26 个采样点才进入求解。使用双向 LK、七点投影锚点、深度先验和法线残差进行最多四轮鲁棒最小二乘。窗口最多五帧，快速运动缩短或重置。限制最终中心加速度修正约 0.35 px。此处采用简化窗口，未纳入 Python 版全模型深度遮挡渲染、Chamfer 场及完整滤波。
+
+实拍回放对比 C++ 单帧 PnP。两段共 4313 帧，1676 帧有上游观测，1624 帧进行了拟合，其中 1557 帧使用多帧。--hold 轮流排除帧号模 6 对应的单块，按原始投影法线梯度峰评价，其他帧和上游检测仍可能使用该块。平均残差分别从 1.249 降至 1.170 px，从 0.843 降至 0.611 px。正常模式中心二阶差分中位数分别从 5.019 降至 4.550，从 0.711 降至 0.468 px/frame²。该值包含真实运动。数据参与开发，不代表绝对定位精度。CPU 单线程中位耗时分别为 4.92 和 4.18 ms，含 PnP、灰度转换和窗口处理，排除文件读写、视频解码和上游识别。

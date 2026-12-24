@@ -1,0 +1,38 @@
+#pragma once
+#include "station.hpp"
+#include <deque>
+
+namespace v5 {
+struct Result {
+    Pose pose;
+    int slots=0, samples=0, frames=0, tracks=0;
+    bool refined=false;
+};
+
+// Causal optimization in distorted image coordinates. The Station must outlive this object.
+class Window {
+    struct Sample { cv::Point3d q, tangent; int slot; };
+    struct Edge { int index; cv::Point2d normal, target; };
+    struct Flow { int index; cv::Point2d delta; };
+    struct Frame {
+        Pose seed, pose;
+        Pixels anchor;
+        std::vector<Edge> edges;
+        std::vector<Flow> flow;
+    };
+    const Station& model;
+    Camera camera;
+    std::vector<Sample> samples;
+    std::vector<cv::Point3d> xyz;
+    std::deque<Frame> frames;
+    cv::Mat previous;
+    std::deque<cv::Point2d> centers;
+    int measure(Frame&,const cv::Mat&,int) const;
+    void track(Frame&,const cv::Mat&) const;
+    bool optimize();
+public:
+    Window(const Station&,const Camera&);
+    void reset();
+    Result step(const cv::Mat& gray,const Pose& seed,int exclude=0);
+};
+}

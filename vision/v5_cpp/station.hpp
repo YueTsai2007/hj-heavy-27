@@ -16,6 +16,7 @@ struct Pose {
 struct Station {
     std::vector<cv::Point3d> keys;
     std::array<std::vector<cv::Point3d>,6> inlays;
+    std::array<cv::Vec3d,6> normals, centers;
     explicit Station(const std::string& path);
     Pixels project(const Camera&, const Pose&) const;
     std::array<Pixels,6> contours(const Camera&, const Pose&) const;
