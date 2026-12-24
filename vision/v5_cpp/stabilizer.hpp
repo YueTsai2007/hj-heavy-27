@@ -9,6 +9,7 @@ struct StabilizerOutput {
     bool stabilized = false;
     std::optional<Pose> prediction;
     int support = 0;
+    std::optional<cv::Point2d> displacement;
 };
 
 // Causal optical-flow motion compensation matching vision/v5/stabilizer.py.

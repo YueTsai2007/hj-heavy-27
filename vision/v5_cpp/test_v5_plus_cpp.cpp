@@ -1,3 +1,4 @@
+#include "pose_ekf.hpp"
 #include "pose_filter.hpp"
 #include "guard.hpp"
 #include "stabilizer.hpp"
@@ -147,9 +148,53 @@ static void test_pose_filter(const Station& st) {
     check(cv::norm(filter.step(m, st, cam).t-m.t) == 0, "depth jump");
 }
 
+static void test_ekf() {
+    Camera c{{1000,0,640,0,1000,296,0,0,1}, {}};
+    PoseEKF ekf;
+    Pose m{{0,0,1000}, {CV_PI-.03,0,0}, 0};
+    for (int i=0;i<120;++i) {
+        m.t[0]=5*i;
+        m.r[0]=CV_PI-.03+.01*i;
+        if (m.r[0]>CV_PI) m.r[0]-=2*CV_PI;
+        auto out=ekf.step(m,c,false,5,.98);
+        cv::Matx33d a,b;
+        cv::Rodrigues(out.r,a);
+        cv::Rodrigues(m.r,b);
+        check(cv::norm(out.t-m.t)<.1 && cv::norm(a-b)<.002,"EKF constant twist");
+    }
+    ekf.reset();
+    m.t={0,0,1000};
+    PoseEKF weak;
+    for (int i=0;i<30;++i) {
+        ekf.step(m,c,false,6,1);
+        weak.step(m,c,false,6,1);
+    }
+    m.t[0]=2;
+    auto good=ekf.step(m,c,false,6,1);
+    auto poor=weak.step(m,c,false,1,.4);
+    check(good.t[0]>poor.t[0] && poor.t[0]>0,"EKF evidence weighting");
+    m.t[0]=150;
+    check(cv::norm(ekf.step(m,c,false,5,1).t-m.t)==0,"EKF discontinuity reset");
+    ekf.reset();
+    check(cv::norm(ekf.step(m,c,true,5,1).t-m.t)==0,"EKF reacquisition");
+    for (int i=0;i<30;++i) {
+        m.t[0]+=i%2 ? -12 : 12;
+        auto out=ekf.step(m,c,true,3,.9,cv::Point2d(i%2 ? -12 : 12,0));
+        check(cv::norm(out.t-m.t)<.01,"EKF flow control");
+    }
+    m.t[0]+=18;
+    check(cv::norm(ekf.step(m,c,true,2,.7).t-m.t)<=2.501,"EKF output bound");
+    m.t[2]=0;
+    try {
+        ekf.step(m,c,true,1,1);
+        check(false,"EKF invalid depth");
+    } catch (const std::invalid_argument&) {}
+}
+
 int main(int argc, char** argv) try {
     if (argc < 2) throw std::runtime_error("test_v5_plus_cpp geometry.json");
     Station st(argv[1]);
+    test_ekf();
     test_pose_filter(st);
     test_guard(st);
     test_stabilizer(st);

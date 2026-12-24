@@ -1,3 +1,4 @@
+#include "pose_ekf.hpp"
 #include "pose_filter.hpp"
 #include <fstream>
 #include "contour_pose.hpp"
@@ -117,9 +118,9 @@ int main(int argc, char** argv) try {
         throw std::runtime_error(
             "v5_native geometry.json station.onnx video.mp4 camera.txt|--approx "
             "[--roi roi_refiner.onnx] [--plus] [--mask-hud] [--no-stabilize|--pose-filter] [--no-translation] "
-            "[--threads N] [--ep cpu|cuda|tensorrt]");
+            "[--recover] [--ekf|--m4] [--threads N] [--ep cpu|cuda|tensorrt]");
     }
-    bool filter_output = false;
+    bool filter_output = false, recover = false, ekf = false;
     bool mask_hud = false, use_plus = false, use_stab = true, use_trans = true;
     int threads = 1;
     std::string ep = "cpu", roi_path;
@@ -128,6 +129,9 @@ int main(int argc, char** argv) try {
         if (arg == "--mask-hud") mask_hud = true;
         else if (arg == "--plus") use_plus = true;
         else if (arg == "--no-stabilize") use_stab = false;
+        else if (arg == "--m4") ekf = recover = use_plus = true;
+        else if (arg == "--ekf") ekf = true;
+        else if (arg == "--recover") recover = true;
         else if (arg == "--pose-filter") filter_output = true;
         else if (arg == "--no-translation") use_trans = false;
         else if (arg == "--roi" && i + 1 < argc) roi_path = argv[++i];
@@ -139,6 +143,9 @@ int main(int argc, char** argv) try {
     cv::setNumThreads(1);
     if (filter_output && !use_plus) throw std::runtime_error("--pose-filter requires --plus");
     if (filter_output) use_stab = false;
+    if (ekf && (!use_plus || filter_output))
+        throw std::runtime_error("EKF needs --plus and excludes --pose-filter");
+    PoseEKF adaptive;
     PoseFilter filter;
     Station station(argv[1]);
     Detector net(argv[2], threads, ep);
@@ -163,6 +170,7 @@ int main(int argc, char** argv) try {
     }
 
     Window win(station, c);
+    if (ekf && !approx) use_stab = false;
     EvidenceGate gate;
     Stabilizer stabilizer(station, c);
     TranslationFit tfit(station, c);
@@ -173,6 +181,7 @@ int main(int argc, char** argv) try {
     std::optional<Pose> continuity_pose;
     Pixels prior;
     int frame = 0, miss = 0, search = 0;
+    int scan = 0;
     const int hud_len = std::max(25, int(std::min(w, h) * 0.08) | 1);
     std::cout << std::setprecision(12);
     do {
@@ -192,10 +201,29 @@ int main(int argc, char** argv) try {
             roi = t[2] ? crop(image.size(), {w * t[0], h * t[1]}, h * t[2]) : cv::Rect(0, 0, w, h);
         }
         auto hits = net.run(image, roi, local ? .28f : .45f);
+        // Extra views only on detector misses. Never relax the downstream evidence gate.
+        if (recover && hits.empty() && (local || miss < 3 || miss % 4 == 0)) {
+            if (local) {
+                hits = net.run(image, crop(image.size(), prior[6], 2.35 * span), .22f);
+            } else {
+                // Interleave wide views and a 3x2 scan for distant panels.
+                constexpr double views[][3] = {
+                    {.5,.5,1}, {.75,.5,1}, {.25,.5,1},
+                    {.5,.3,.60}, {.8,.3,.60}, {.2,.3,.60},
+                    {.5,.7,.60}, {.8,.7,.60}, {.2,.7,.60}};
+                for (int i = 0; i < 3 && hits.empty(); ++i) {
+                    const auto& v = views[scan];
+                    scan = (scan + 1) % 9;
+                    auto tile = crop(image.size(), {w*v[0], h*v[1]}, h*v[2]);
+                    hits = net.run(image, tile, .32f);
+                }
+            }
+        }
         auto detected = std::chrono::steady_clock::now();
 
         std::optional<Result> result;
         std::optional<Pose> final_pose;
+        std::optional<cv::Point2d> flow;
         double score = 0.0;
         bool had_gray = false;
         std::string track_state = "LOST";
@@ -300,7 +328,7 @@ int main(int argc, char** argv) try {
             track_state = prev ? "TRACK" : "INIT";
             if (use_plus) {
                 if (use_stab) {
-                    stabilizer.update(gray, true, track_state, final_pose);
+                    flow = stabilizer.update(gray, true, track_state, final_pose).displacement;
                 }
                 if (use_trans) {
                     tfit.update(gray, true, final_pose, hud_arg);
@@ -334,6 +362,11 @@ int main(int argc, char** argv) try {
             if (miss >= 6) prior.clear();
         }
 
+        if (ekf) {
+            if (final_pose && result)
+                final_pose = adaptive.step(*final_pose, c, approx, result->slots, score, flow);
+            else adaptive.reset();
+        }
         if (filter_output) {
             if (final_pose) final_pose = filter.step(*final_pose, station, c);
             else filter.reset();

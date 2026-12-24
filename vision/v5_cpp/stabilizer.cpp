@@ -120,6 +120,7 @@ StabilizerOutput Stabilizer::update(const cv::Mat& gray, bool measured, const st
         }
         if (ok) {
             const cv::Point2d delta = uv - last_pts[6];
+            if (gap == 0 && sup >= 10) out.displacement = delta;
             const double dmag = std::max(0.001, cv::norm(delta));
             uv -= delta * std::min(0.14, 1.2 / dmag);
 
