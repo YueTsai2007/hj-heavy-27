@@ -449,6 +449,8 @@ int main(int argc, char** argv) try {
             }
         }
         if (m6 && approx) factor = final_pose && prev ? std::clamp(prev->t[2]/final_pose->t[2],1.,1.25) : 1.;
+        if (m6 && approx && result && final_pose)
+            final_pose=contour_output.stabilize(c,*final_pose,flow,result->slots);
         if (filter_output) {
             if (final_pose) final_pose = filter.step(*final_pose, station, c);
             else filter.reset();

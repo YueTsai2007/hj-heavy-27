@@ -247,6 +247,13 @@ static void test_contour_output(const Station& st) {
     check(updated.t[2]<m.t[2] && cv::norm(st.project(c,updated)[6]-q[6])<1e-8,
           "contour leaves center unchanged");
     tracker.reset();
+    tracker.stabilize(c,m,{},4);
+    Pose noisy=m;
+    noisy.t[2]+=30;
+    auto smooth=tracker.stabilize(c,noisy,cv::Point2d(1,0),4);
+    check(smooth.t[2]<noisy.t[2] && smooth.t[2]>m.t[2],"range smoothing");
+    tracker.reset();
+    check(cv::norm(tracker.stabilize(c,noisy,{},4).t-noisy.t)<1e-6,"range reacquisition");
     Pose fit=m;
     fit.t[0]+=4;
     auto first=tracker.step(st,c,m,fit,false,gray);

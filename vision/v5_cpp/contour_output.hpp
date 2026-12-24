@@ -11,6 +11,8 @@ class ContourOutput {
     cv::Vec3d translation{}, rotation{};
     double expansion=0;
     bool valid=false;
+    std::optional<cv::Point2d> last_center;
+    double log_depth=0, rate=0;
 
     static double median(std::vector<double>& a) {
         std::sort(a.begin(),a.end());
@@ -68,6 +70,30 @@ public:
     }
 
     void reset() { *this=ContourOutput{}; }
+
+    // Approximate intrinsics only. Keep monocular scale fluctuations out
+    // of the bearing estimate. Do not feed this correction back to the crop.
+    Pose stabilize(const Camera& c, Pose pose, std::optional<cv::Point2d> flow, int slots) {
+        const double z=pose.t[2], fx=c.K(0,0), fy=c.K(1,1);
+        cv::Point2d center(fx*pose.t[0]/z,fy*pose.t[1]/z);
+        double measured=std::log(z);
+        if (last_center && std::abs(measured-log_depth)<.15 && cv::norm(center-*last_center)<60) {
+            double prediction=log_depth+rate;
+            rate=.90*rate+.12*(measured-prediction);
+            log_depth=prediction+.35*(measured-prediction);
+            if (flow && slots>=3) {
+                auto innovation=*last_center+*flow-center;
+                double norm=cv::norm(innovation);
+                if (norm<8) center+=innovation*std::min(.5,1.5/std::max(.01,norm));
+            }
+        } else {
+            log_depth=measured;
+            rate=0;
+        }
+        last_center=center;
+        pose.t=cv::Vec3d(center.x/fx,center.y/fy,1.)*std::exp(log_depth);
+        return pose;
+    }
 
     Pose step(const Station& st,const Camera& camera,const Pose& base,
               const Pose& refined,bool approximate,const cv::Mat& gray,
