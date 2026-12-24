@@ -13,6 +13,12 @@ struct Pose {
     cv::Vec3d t, r; // camera frame, mm and Rodrigues radians
     double rms;
 };
+struct InlayCenter {
+    int slot_id = 0;  // 1..6
+    cv::Point2d uv;
+    double conf = 0.0;
+    double area = 0.0;
+};
 struct Station {
     std::vector<cv::Point3d> keys;
     std::array<std::vector<cv::Point3d>,6> inlays;
