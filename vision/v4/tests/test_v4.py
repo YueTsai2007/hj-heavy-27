@@ -14,7 +14,8 @@ from vision.v4.cad_model import (
 )
 from vision.v4.docking import DockV4, _planar_se3, pose_error_3dof, project_3d, teach_goal
 from vision.v4.pose3d import PoseEstimatorV4
-from vision.v4.refiner import GeometricRefiner, InlayObs
+from vision.v4.refiner import GeometricRefiner, InlayObs, _inverse_left_jacobian, _left_update_rvec
+from vision.v4.roi_net import hud_cyan_mask
 from vision.v4.synth.renderer import StationRenderer
 
 
@@ -28,6 +29,46 @@ def _dock_fixture():
         T_base_camera=mount.tolist(),
     )
     return cam, goal
+
+
+def test_hud_mask_rejects_pale_and_red_dominant_pixels():
+    image = np.full((16, 24, 3), (163, 168, 126), dtype=np.uint8)
+    image[:, 2] = [253, 215, 34]
+    image[:, 12:] = [95, 150, 135]
+    image[5:8, 7:10] = [253, 215, 34]
+    mask = hud_cyan_mask(image)
+    assert mask[:, 2].all()
+    assert not mask[:, 5:].any()
+
+
+@pytest.mark.parametrize("rot", [[0., 0., 0.], [2.97, 0.1, -0.4], [0.2, -1.1, 0.5]])
+def test_left_projection_jacobian(rot):
+    camera, _ = _dock_fixture()
+    K = np.array(camera["K"])
+    D = np.array(camera["distortion"])
+    points = load_station_geometry().inlay_centers_mm
+    rv = np.array(rot)
+    tv = np.array([10., 5., 700.])
+    _, jac = cv.projectPoints(points, rv, tv, K, D)
+    analytic = jac[:, :3] @ _inverse_left_jacobian(rv)
+    eps = 1e-4
+    for i, delta in enumerate(eps * np.eye(3)):
+        plus = project_points(points, _left_update_rvec(rv, delta), tv, K, D)
+        minus = project_points(points, _left_update_rvec(rv, -delta), tv, K, D)
+        np.testing.assert_allclose(analytic[:, i], ((plus - minus) / (2 * eps)).ravel(), atol=1e-5)
+
+
+def test_slot_gate_handles_oblique_view_and_housing_variation():
+    refiner = GeometricRefiner(mode="geometric")
+    K = np.array(_dock_fixture()[0]["K"])
+    rv, tv = np.array([2.8, 0.4, 0.7]), np.array([60., 5., 600.])
+    xyz = refiner.geom.inlay_centers_mm.copy()
+    xyz[:, :2] *= 1.15
+    xyz[0] = xyz[2]
+    xyz[1, :2] *= 0.4
+    uv = project_points(xyz, rv, tv, K)
+    obs = {i: InlayObs(i, p, 0.9, "roi_net") for i, p in enumerate(uv, 1)}
+    assert set(refiner._gate_inlays(obs, [(rv, tv)], K)) == {3, 4, 5, 6}
 
 
 def test_cad_geometry_and_projection_alignment():
@@ -193,3 +234,16 @@ def test_dock_v4_safety_and_wheel_slip_recovery():
         out = ctrl2.step(make_obs([0.0, 0.0, 0.0]), 1.0 + i / 30.0, 1.0 + i / 30.0)
     assert out["ready"] and out["velocity"] == [0.0, 0.0, 0.0]
     assert not ctrl2.step({}, 2.0, 2.0)["ready"]
+
+
+def test_large_roi_correction_requires_segmentation_support():
+    from vision.v4.refiner import _validated_roi_seed
+
+    xy = load_station_geometry().keypoints7_mm[:, :2].copy()
+    points = xy * (32 / np.ptp(xy[:, 0])) + 24
+    coarse = (points - 24) / 1.5 + 24
+    mask = np.zeros((48, 48), np.uint8)
+    prediction = dict(keypoints_img=points, hex_prob_48=mask, M_grid_to_img=np.eye(2, 3))
+    assert _validated_roi_seed(prediction, coarse, xy) is None
+    cv.fillConvexPoly(mask, np.rint(points[:6]).astype(np.int32), 1)
+    np.testing.assert_allclose(_validated_roi_seed(prediction, coarse, xy), points, atol=1e-4)

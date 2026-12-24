@@ -1,7 +1,7 @@
 """Deterministic domain-randomized synthetic ROI dataset generator for ROIRefinerNet.
 
 Generates cached training/val/test samples outside the git repository
-(default: /home/antigravity/.cache/vision_v4_synth) using pure 3D CAD rendering
+(default: ~/.cache/vision_v4_synth) using pure 3D CAD rendering
 via vision/render/engine.py. Zero real training frames are used.
 """
 
@@ -20,7 +20,7 @@ from vision.v4.cad_model import load_station_geometry
 from vision.v4.roi_net import OUT_SIZE, ROI_SIZE
 from vision.v4.synth.renderer import StationRenderer
 
-DEFAULT_CACHE_DIR = Path("/home/antigravity/.cache/vision_v4_synth")
+DEFAULT_CACHE_DIR = Path.home() / ".cache" / "vision_v4_synth"
 
 
 def _make_background(h: int, w: int, rng: np.random.Generator) -> np.ndarray:

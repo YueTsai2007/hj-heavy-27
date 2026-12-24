@@ -6,8 +6,10 @@ import argparse
 import json
 import time
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Dict
 
+import cv2 as cv
 import numpy as np
 import torch
 import torch.nn as nn
@@ -22,6 +24,25 @@ from vision.v4.roi_net import (
     count_parameters,
 )
 from vision.v4.synth.generate import DEFAULT_CACHE_DIR
+
+
+def augment_occlusion(im: np.ndarray) -> None:
+    """Change illumination and occlusion without moving the CAD targets."""
+    h, w = im.shape[:2]
+    if np.random.rand() < 0.35:
+        theta = np.random.uniform(0, 2 * np.pi)
+        y, x = np.ogrid[-0.5:0.5:complex(h), -0.5:0.5:complex(w)]
+        gradient = x * np.cos(theta) + y * np.sin(theta)
+        im *= (1 - np.random.uniform(0.2, 0.65) * np.clip(gradient + 0.5, 0, 1))[..., None]
+    if np.random.rand() < 0.25:
+        x, y = np.random.randint([w, h])
+        corner = (int(np.random.choice([0, w])), int(np.random.choice([0, h])))
+        color = np.random.uniform(0, 0.8, 3).tolist()
+        cv.line(im, corner, (int(x), int(y)), color, int(np.random.randint(4, 19)))
+    if np.random.rand() < 0.30:
+        x, y = np.random.randint([w // 2, h // 2])
+        color = (1.0, 0.95, 0.15) if np.random.rand() < 0.5 else (0.95, 0.95, 0.95)
+        cv.rectangle(im, (x, y), (x + w // 2, y + h // 2), color, 1)
 
 
 class SynthROIDataset(Dataset):
@@ -45,6 +66,7 @@ class SynthROIDataset(Dataset):
             bias = np.random.uniform(-0.10, 0.14)
             wb = np.random.uniform(0.85, 1.15, size=(1, 1, 3)).astype(np.float32)
             im = im * (gain * wb) + bias
+            augment_occlusion(im)
             if np.random.rand() < 0.35:
                 gamma = float(np.random.uniform(0.70, 1.45))
                 im = np.clip(im, 0.0, 1.0) ** gamma
@@ -143,16 +165,30 @@ def evaluate(model: ROIRefinerNet, loader: DataLoader, device: torch.device) -> 
     }
 
 
+def _save_atomic(state: dict, path: Path) -> None:
+    with NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+    try:
+        torch.save(state, tmp)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", type=Path, default=DEFAULT_CACHE_DIR)
     ap.add_argument("--out", type=Path, default=DEFAULT_ROI_WEIGHTS)
-    ap.add_argument("--epochs", type=int, default=22)
+    ap.add_argument("--epochs", type=int, default=22, help="Final epoch, including resumed epochs")
+    ap.add_argument("--resume", type=Path, help="Best weights or full training checkpoint")
+    ap.add_argument("--checkpoint", type=Path, help="Save latest training state after each epoch")
     ap.add_argument("--batch", type=int, default=32)
     ap.add_argument("--lr", type=float, default=2.5e-3)
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = ap.parse_args()
+    if args.checkpoint and args.checkpoint.resolve() == args.out.resolve():
+        ap.error("--checkpoint and --out must be different files")
 
     torch.manual_seed(2027)
     np.random.seed(2027)
@@ -166,24 +202,50 @@ def main() -> None:
     train_loader = DataLoader(train_ds, batch_size=args.batch, shuffle=True, num_workers=0, drop_last=False)
     val_loader = DataLoader(val_ds, batch_size=args.batch, shuffle=False, num_workers=0)
 
-    model = ROIRefinerNet().to(device)
+    model = ROIRefinerNet().to(device, memory_format=torch.channels_last)
     print(f"ROIRefinerNet params: {count_parameters(model):,} | device={device} | train={len(train_ds)} val={len(val_ds)}", flush=True)
 
+    start = 0
+    state = {}
+    if args.resume:
+        state = torch.load(args.resume, map_location="cpu", weights_only=True)
+        start = state["epoch"]
+        model.load_state_dict(state["model"])
+    if args.epochs <= start:
+        ap.error(f"--epochs must exceed the starting epoch ({start})")
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=2e-4)
-    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=args.epochs, eta_min=args.lr * 0.04)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=args.epochs - start, eta_min=args.lr * 0.04)
+    if "optimizer" in state:
+        opt.load_state_dict(state["optimizer"])
+        if state["scheduler"]["T_max"] + state["schedule_start"] == args.epochs:
+            sched.load_state_dict(state["scheduler"])
+        else:
+            # Extending a completed schedule requires a fresh learning rate.
+            for group in opt.param_groups:
+                group["lr"] = args.lr
+                group["initial_lr"] = args.lr
+        torch.set_rng_state(state["torch_rng"])
+        np.random.set_state(tuple(state["numpy_rng"]))
+    elif start:
+        print("Weights-only checkpoint: restarting AdamW and cosine schedule.")
     grid_px = model.coords_px.view(-1, 2).to(device)
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    best_score = float("inf")
-    best_metrics = {}
+    if args.checkpoint:
+        args.checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    best = state.get("best", state)
+    best_metrics = best.get("val_metrics", {})
+    best_score = best_metrics.get("kp_med_px", float("inf")) + 6 * (1 - best_metrics.get("inlay_iou_mean", 0))
+    if best and args.resume.resolve() != args.out.resolve():
+        _save_atomic(best, args.out)
     t0 = time.perf_counter()
 
-    for epoch in range(1, args.epochs + 1):
+    for epoch in range(start + 1, args.epochs + 1):
         model.train()
         sums = [0.0, 0.0, 0.0, 0.0]
         steps = 0
         for x, masks, kp_gt, kp_vis, _ in train_loader:
-            x = x.to(device)
+            x = x.to(device, memory_format=torch.channels_last)
             masks = masks.to(device)
             kp_gt = kp_gt.to(device)
             kp_vis = kp_vis.to(device)
@@ -214,10 +276,22 @@ def main() -> None:
         if score < best_score:
             best_score = score
             best_metrics = metrics
-            torch.save(
-                {"model": model.state_dict(), "epoch": epoch, "val_metrics": metrics},
-                args.out,
-            )
+            best = {
+                "model": {k: v.detach().cpu().clone() for k, v in model.state_dict().items()},
+                "epoch": epoch,
+                "val_metrics": metrics,
+            }
+            _save_atomic(best, args.out)
+        if args.checkpoint:
+            rng = list(np.random.get_state())
+            rng[1] = rng[1].tolist()
+            latest = {
+                "model": model.state_dict(), "epoch": epoch, "best": best,
+                "optimizer": opt.state_dict(), "scheduler": sched.state_dict(),
+                "schedule_start": args.epochs - sched.T_max,
+                "torch_rng": torch.get_rng_state(), "numpy_rng": rng,
+            }
+            _save_atomic(latest, args.checkpoint)
 
     print("Best val metrics:", json.dumps(best_metrics, indent=2), flush=True)
     if test_ds is not None:

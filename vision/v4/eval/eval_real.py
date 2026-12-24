@@ -97,6 +97,7 @@ def _run_video(video_path: Path, mode: str, mask_hud: bool = True):
     coarse = {}
     roi_only = {}
     ms_list = []
+    refiner_ms = []
     edges = []
     inlays = []
     vis_frames = {}
@@ -108,6 +109,7 @@ def _run_video(video_path: Path, mode: str, mask_hud: bool = True):
         res = tracker.step(frame, timestamp=idx / fps)
         ms_list.append(res["ms"])
         if res["observed"]:
+            refiner_ms.append(res["stage_ms"]["refiner"])
             hits += 1
             edges.append(res["edge_count"])
             inlays.append(res["inlay_count"])
@@ -128,6 +130,7 @@ def _run_video(video_path: Path, mode: str, mask_hud: bool = True):
         coarse=coarse,
         roi_only=roi_only,
         ms=ms_list,
+        refiner_ms=refiner_ms,
         edges=edges,
         inlays=inlays,
         hits=hits,
@@ -256,7 +259,9 @@ def main() -> None:
             "v4_geometric_med": float(np.median(res_g["ms"][3:])),
             "v4_hybrid_med": float(np.median(res_h["ms"][3:])),
             "v4_hybrid_p95": float(np.percentile(res_h["ms"][3:], 95)),
+            "hybrid_refiner_med": float(np.median(res_h["refiner_ms"][3:])),
         },
+        "sample": {"frames": smp["total"], "hits": smp["hits"], "confirmed": smp["confirmed"]},
         "empty_fp": {"geometric": neg_g["confirmed"], "hybrid": neg_h["confirmed"]},
     }
     (EVAL_DIR / "eval_real_results.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")

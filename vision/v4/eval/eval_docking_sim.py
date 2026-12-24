@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from pathlib import Path
 
 import cv2 as cv
@@ -66,7 +67,7 @@ def _point_noise_trial(initial, noise_px: float, seed: int, loss: bool = False, 
         if out["ready"]:
             break
         truth = _planar_se3(*(-v / 30.0)) @ truth
-    return bool(out["ready"]), i, pose_error_3dof(truth)
+    return bool(out["ready"]), i + 1, pose_error_3dof(truth)
 
 
 def run_point_stress():
@@ -95,15 +96,14 @@ def run_point_stress():
     return summary
 
 
-def run_rendered_closed_loop(mode: str = "hybrid"):
+def run_rendered_closed_loop(mode: str = "hybrid", focal: float = 540.0):
     """True closed-loop rendered-image docking: every frame is live-rendered from 3D CAD meshes."""
-    print(f"\n=== True Closed-Loop Rendered-Image Docking (mode={mode}) ===")
+    print(f"\n=== Rendered-Image Docking (mode={mode}, focal={focal}) ===")
     geom = load_station_geometry()
     renderer = StationRenderer(geom=geom)
     refiner = GeometricRefiner(geom=geom, mode=mode, mask_hud=False, device="cpu")
     est_size = (448, 448)
-    # Match engine.py intrinsics exactly (448x448, f=760, cx=cy=223.5).
-    focal = 760.0
+    # Use matching intrinsics for the renderer, refiner and controller.
     K = np.array([[focal, 0.0, 223.5], [0.0, focal, 223.5], [0.0, 0.0, 1.0]])
     mount = np.array([[0, 0, 1, 100], [-1, 0, 0, 0], [0, -1, 0, 490], [0, 0, 0, 1.0]])
     goal = np.array([[0, 0, -1, 760], [-1, 0, 0, 0], [0, 1, 0, 490], [0, 0, 0, 1.0]])
@@ -125,6 +125,9 @@ def run_rendered_closed_loop(mode: str = "hybrid"):
             ctrl = DockV4(cam, goal, geom=geom)
             est = PoseEstimatorV4(cam, est_size)
             truth = _planar_se3(*init)
+            initial_uv = project_3d(geom.keypoints7_mm, ctrl.T_cam_base @ truth @ goal, K, ctrl.D)
+            initial_in_view = bool(np.all((initial_uv >= 0) & (initial_uv < est_size)))
+            states = Counter()
             rng = np.random.default_rng(700 + ci)
             last_pts = None
             streak = 0
@@ -174,6 +177,7 @@ def run_rendered_closed_loop(mode: str = "hybrid"):
                     res = dict(observed=False, confirmed=False, pose=None, T_base_station=None, points=None)
 
                 out = ctrl.step(res, i / 30.0, i / 30.0 + 0.030)
+                states[out["state"]] += 1
                 v = np.asarray(out["velocity"], dtype=np.float64)
                 if out["ready"]:
                     break
@@ -189,6 +193,9 @@ def run_rendered_closed_loop(mode: str = "hybrid"):
             results.append(
                 {
                     "init": init,
+                    "focal_px": focal,
+                    "initial_in_view": initial_in_view,
+                    "controller_states": dict(states),
                     "exposure": exp,
                     "units": len(installed),
                     "dropout": do_drop,

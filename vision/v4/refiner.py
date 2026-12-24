@@ -27,10 +27,12 @@ from vision.v4.cad_model import (
     load_station_geometry,
     project_points,
 )
+from vision.v4.detector import fit_planar_hex7
 from vision.v4.roi_net import (
     DEFAULT_ROI_WEIGHTS,
     OUT_SIZE,
     ROIRefinerPredictor,
+    hud_cyan_mask,
     map_points,
 )
 
@@ -71,11 +73,6 @@ class RefineResult:
     used_calibrated_K: bool
 
 
-def hud_cyan_mask(bgr: np.ndarray) -> np.ndarray:
-    """Optional broadcast HUD cyan mask (disabled by default for clean onboard cameras)."""
-    return cv.dilate(cv.inRange(bgr, (95, 105, 0), (255, 255, 135)), np.ones((5, 5), np.uint8))
-
-
 def _undistort_pts(pts: np.ndarray, K: np.ndarray, D: np.ndarray) -> np.ndarray:
     p = np.asarray(pts, dtype=np.float64).reshape(-1, 1, 2)
     return cv.undistortPoints(p, K, D, P=K).reshape(-1, 2)
@@ -112,6 +109,36 @@ def _is_valid_hex7(pts: np.ndarray, ref_pts: np.ndarray | None = None) -> bool:
     return True
 
 
+def _validated_roi_seed(prediction: dict, coarse: np.ndarray, xy_mm: np.ndarray) -> np.ndarray | None:
+    """Allow recovery from truncated coarse detections only with mask support."""
+    candidate = fit_planar_hex7(prediction["keypoints_img"], xy_mm)
+    if candidate is None:
+        return None
+    span = max(20.0, float(np.ptp(coarse[:6], axis=0).max()))
+    scale = np.ptp(candidate[:6], axis=0).max() / span
+    shift = np.linalg.norm(candidate[6] - coarse[6]) / span
+    if not (0.70 <= scale <= 1.65 and shift <= 0.35):
+        return None
+    if scale <= 1.35 and shift <= 0.28 and _is_valid_hex7(candidate, coarse):
+        return candidate
+
+    # Crops can cut off one side of a station. Compare both projected polygons
+    # with the independent front-plate segmentation head in its native grid.
+    mask = prediction["hex_prob_48"] >= 0.5
+    transform = cv.invertAffineTransform(prediction["M_grid_to_img"])
+
+    def overlap(points):
+        polygon = np.zeros(mask.shape, dtype=np.uint8)
+        corners = map_points(points[:6], transform)
+        cv.fillConvexPoly(polygon, np.rint(corners).astype(np.int32), 1)
+        return np.count_nonzero(mask & polygon) / max(1, np.count_nonzero(mask | polygon))
+
+    score = overlap(candidate)
+    if score >= 0.70 and score > overlap(coarse) + 0.10:
+        return candidate
+    return None
+
+
 def _fast_project(
     pts_mm: np.ndarray,
     rvec: np.ndarray,
@@ -128,6 +155,16 @@ def _fast_project(
             [K[0, 0] * pc[:, 0] * inv_z[:, 0] + K[0, 2], K[1, 1] * pc[:, 1] * inv_z[:, 0] + K[1, 2]]
         )
     return project_points(pts_mm, rvec, tvec_mm, K, D)
+
+
+def _inverse_left_jacobian(rot: np.ndarray) -> np.ndarray:
+    """Derivative of log(exp(delta) exp(rot)) at delta=0, stable near zero and pi."""
+    x, y, z = rot
+    skew = np.array([[0, -z, y], [z, 0, -x], [-y, x, 0]])
+    theta = np.linalg.norm(rot)
+    half = 0.5 * theta
+    coeff = 1 / 12 if theta < 1e-4 else (1 - half / np.tan(half)) / theta**2
+    return np.eye(3) - 0.5 * skew + coeff * (skew @ skew)
 
 
 def _left_update_rvec(rvec: np.ndarray, dr: np.ndarray) -> np.ndarray:
@@ -212,7 +249,7 @@ class GeometricRefiner:
         # Exposure-invariant normalization using local interior dark median vs outer bevel ring.
         poly_in = np.rint(self.CANON_HALF + 0.70 * self.canon_pts).astype(np.int32)
         poly_mid = np.rint(self.CANON_HALF + 1.04 * self.canon_pts).astype(np.int32)
-        poly_out = np.rint(self.CANON_HALF + 1.24 * self.canon_pts).astype(np.int32)
+        poly_out = np.rint(self.CANON_HALF + 1.16 * self.canon_pts).astype(np.int32)
 
         m_in = np.zeros((S, S), dtype=np.uint8)
         cv.fillConvexPoly(m_in, poly_in, 1)
@@ -227,7 +264,7 @@ class GeometricRefiner:
 
         # Use 40th percentile inside to be resilient against central specular glare bars.
         I_in = float(np.percentile(in_vals, 40))
-        I_out = float(np.percentile(ring_vals, 72))
+        I_out = float(np.median(ring_vals))
         denom = max(10.0, I_out - I_in)
 
         # Normalize & clip highlights so bright bevel shoulders don't swamp the inner rim edge.
@@ -354,8 +391,8 @@ class GeometricRefiner:
             b = expected_pts_uv[(edge_idx + 1) % 6]
             sector_img = np.array(
                 [
-                    center + (a + (b - a) * 0.05 - center) * 1.02,
-                    center + (a + (b - a) * 0.95 - center) * 1.02,
+                    center + (a + (b - a) * 0.05 - center) * 0.78,
+                    center + (a + (b - a) * 0.95 - center) * 0.78,
                     center + (a + (b - a) * 1.05 - center) * 1.62,
                     center + (a + (b - a) * -0.05 - center) * 1.62,
                 ],
@@ -531,6 +568,34 @@ class GeometricRefiner:
             hyps.append((r.ravel().astype(np.float64), tv))
         return hyps
 
+    def _gate_inlays(
+        self,
+        inlays: Dict[int, InlayObs],
+        hypotheses: List[Tuple[np.ndarray, np.ndarray]],
+        K: np.ndarray,
+    ) -> Dict[int, InlayObs]:
+        """Intersect camera rays with each slot's CAD depth for all plausible poses."""
+        if not inlays:
+            return {}
+        slots = list(inlays)
+        centers = self.geom.inlay_centers_mm[np.array(slots) - 1]
+        pixels = np.array([inlays[k].uv for k in slots])
+        rays = np.column_stack([pixels, np.ones(len(slots))]) @ np.linalg.inv(K).T
+        radii = np.linalg.norm(centers[:, :2], axis=1)
+        keep = np.zeros(len(slots), dtype=bool)
+        for rv, tv in hypotheses:
+            rotation = cv.Rodrigues(rv)[0]
+            origin = -rotation.T @ tv
+            directions = rays @ rotation
+            with np.errstate(divide="ignore", invalid="ignore"):
+                distance = (centers[:, 2] - origin[2]) / directions[:, 2]
+                xy = origin[:2] + directions[:, :2] * distance[:, None]
+                r = np.linalg.norm(xy, axis=1)
+                cosine = np.sum(xy * centers[:, :2], axis=1) / (r * radii)
+            # Allow for variation between the simulated and physical housings.
+            keep |= (distance > 0) & (r > 0.72 * radii) & (r < 1.35 * radii) & (cosine > np.cos(np.deg2rad(18)))
+        return {k: inlays[k] for k, valid in zip(slots, keep) if valid}
+
     def _joint_lm(
         self,
         rvec_init: np.ndarray,
@@ -582,76 +647,69 @@ class GeometricRefiner:
         n_i2 = 2 * n_inlays
         edge_gain = 0.75 if n_inlays >= 4 else 1.20
 
-        def residuals(rv: np.ndarray, tv: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-            uv = _fast_project(all_pts3, rv, tv, K, D)
-            uv_e = uv[:n_e2]
-            uv_i = uv[n_e2 : n_e2 + n_inlays]
-            uv_kp = uv[n_e2 + n_inlays :]
+        # With front edges constraining scale, downweight common lamp radius error.
+        radial = None
+        if n_edges >= 3 and n_inlays >= 3:
+            radial = (obs_inlays - seed_pts[6]).ravel()
+            radial /= max(1e-8, np.linalg.norm(radial))
 
-            parts_r = []
-            parts_w = []
-            parts_hub = []
+        # Ordering matches the projected edge endpoints, inlays, then the seven anchors.
+        normals = np.repeat(edge_n, 2, axis=0)
+        origins = np.repeat(edge_p0, 2, axis=0)
+        observations = np.vstack([obs_inlays, seed_pts])
+        wb = np.concatenate([
+            np.repeat(edge_gain * edge_w, 2),
+            np.repeat(2.4 * w_inlays, 2),
+            np.full(14, w_anchor),
+        ])
+        hub = np.concatenate([
+            np.full(n_e2, 2.2),
+            np.full(n_i2, max(2.2, 0.025 * span_px)),
+            np.full(14, max(3.0, 0.035 * span_px)),
+        ])
+        if prior_pose is not None:
+            prior_inv = cv.Rodrigues(prior_pose[0])[0].T
+            wb = np.append(wb, np.full(3, 0.15))
+            hub = np.append(hub, np.full(3, 2.0))
 
-            # Term 1: shadow-gated front-hex straight edge normal residuals (2 per edge).
-            if n_edges > 0:
-                uv_e_pair = uv_e.reshape(n_edges, 2, 2)
-                diff = uv_e_pair - edge_p0[:, None, :]
-                r_e = (diff * edge_n[:, None, :]).sum(axis=2).ravel()
-                we = np.repeat(edge_gain * edge_w, 2)
-                parts_r.append(r_e)
-                parts_w.append(we)
-                parts_hub.append(np.full_like(r_e, 2.2))
-
-            # Term 2: shadow-invariant 3D non-coplanar inlay centroids (PRIMARY cue).
-            if n_inlays > 0:
-                r_i = (uv_i - obs_inlays).ravel()
-                wi = np.repeat(2.4 * w_inlays, 2)
-                parts_r.append(r_i)
-                parts_w.append(wi)
-                parts_hub.append(np.full_like(r_i, max(2.2, 0.025 * span_px)))
-
-            # Term 3: seed keypoint anchor.
-            r_a = (uv_kp - seed_pts).ravel()
-            parts_r.append(r_a)
-            parts_w.append(np.full_like(r_a, w_anchor))
-            parts_hub.append(np.full_like(r_a, max(3.0, 0.035 * span_px)))
-
-            # Term 4: optional mild temporal rotation prior.
+        def linearize(rv: np.ndarray, tv: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+            uv, jac = cv.projectPoints(all_pts3, rv, tv, K, D)
+            uv = uv.reshape(-1, 2)
+            # OpenCV differentiates additive Rodrigues coordinates. LM applies
+            # a left rotation increment while translation stays independent.
+            jac = jac[:, :6].copy()
+            jac[:, :3] = jac[:, :3] @ _inverse_left_jacobian(rv)
+            residual = np.empty_like(wb)
+            J = np.empty((len(wb), 6))
+            if n_edges:
+                residual[:n_e2] = np.einsum("ij,ij->i", uv[:n_e2] - origins, normals)
+                endpoint_jac = jac[:2 * n_e2].reshape(n_e2, 2, 6)
+                J[:n_e2] = np.einsum("ij,ijk->ik", normals, endpoint_jac)
+            end = n_e2 + n_i2 + 14
+            residual[n_e2:end] = (uv[n_e2:] - observations).ravel()
+            J[n_e2:end] = jac[2 * n_e2:]
+            if radial is not None:
+                lamps = slice(n_e2, n_e2 + n_i2)
+                # Retain some depth information when front edges are weak.
+                residual[lamps] -= 0.5 * radial * (radial @ residual[lamps])
+                J[lamps] -= 0.5 * np.outer(radial, radial @ J[lamps])
             if prior_pose is not None:
-                R_cur, _ = cv.Rodrigues(rv)
-                R_pri, _ = cv.Rodrigues(prior_pose[0])
-                dr_pri, _ = cv.Rodrigues(R_cur @ R_pri.T)
-                parts_r.append(dr_pri.ravel() * 12.0)
-                parts_w.append(np.full(3, 0.15))
-                parts_hub.append(np.full(3, 2.0))
+                relative = cv.Rodrigues(cv.Rodrigues(rv)[0] @ prior_inv)[0].ravel()
+                residual[end:] = relative * 12.0
+                J[end:, :3] = 12.0 * _inverse_left_jacobian(relative)
+                J[end:, 3:] = 0
+            return residual, J
 
-            return np.concatenate(parts_r), np.concatenate(parts_w), np.concatenate(parts_hub)
-
-        def eval_cost(r: np.ndarray, w_base: np.ndarray, hub: np.ndarray) -> float:
+        def eval_cost(r: np.ndarray) -> float:
             ar = np.abs(r)
-            quad = ar <= hub
-            rho = np.where(quad, 0.5 * r * r, hub * (ar - 0.5 * hub))
-            return float((w_base * w_base * rho).sum())
+            rho = np.where(ar <= hub, 0.5 * r * r, hub * (ar - 0.5 * hub))
+            return float((wb * wb * rho).sum())
 
-        steps = np.array([1e-4, 1e-4, 1e-4, 0.05, 0.05, 0.05], dtype=np.float64)
         lam = 1e-3
-        r0, wb, hub = residuals(rvec, tvec)
-        cost = eval_cost(r0, wb, hub)
+        r0, J = linearize(rvec, tvec)
+        cost = eval_cost(r0)
 
         for _ in range(n_iters):
-            J = np.empty((len(r0), 6), dtype=np.float64)
-            for j in range(6):
-                if j < 3:
-                    dr = np.zeros(3)
-                    dr[j] = steps[j]
-                    rv_p = _left_update_rvec(rvec, dr)
-                    tv_p = tvec
-                else:
-                    rv_p = rvec
-                    tv_p = tvec.copy()
-                    tv_p[j - 3] += steps[j]
-                rp, _, _ = residuals(rv_p, tv_p)
-                J[:, j] = (rp - r0) / steps[j]
 
             h_w = np.minimum(1.0, hub / np.maximum(1e-6, np.abs(r0)))
             eff_w = (wb * wb) * h_w
@@ -671,10 +729,11 @@ class GeometricRefiner:
             if tv_try[2] <= 30.0:
                 lam *= 10.0
                 continue
-            r_try, _, _ = residuals(rv_try, tv_try)
-            cost_try = eval_cost(r_try, wb, hub)
+            r_try, J_try = linearize(rv_try, tv_try)
+            cost_try = eval_cost(r_try)
             if np.isfinite(cost_try) and cost_try < cost:
                 rvec, tvec, r0, cost = rv_try, tv_try, r_try, cost_try
+                J = J_try
                 lam = max(1e-6, lam * 0.35)
                 if np.linalg.norm(delta[:3]) < 1e-4 and np.linalg.norm(delta[3:]) < 0.05:
                     break
@@ -766,11 +825,11 @@ class GeometricRefiner:
 
         # Stage 2a: Run lightweight ROIRefinerNet in hybrid mode.
         if self.roi_net is not None:
-            roi_pred = self.roi_net.predict_roi(image_bgr, coarse)
-            cand_pts = roi_pred["keypoints_img"]
+            roi_pred = self.roi_net.predict_roi(image_bgr, coarse, mask_hud=do_hud)
+            cand_pts = _validated_roi_seed(roi_pred, coarse, self.geom.keypoints7_mm[:, :2].copy())
             hex_prob_48 = roi_pred["hex_prob_48"]
             inlay_probs_48 = roi_pred["inlay_probs_48"]
-            if _is_valid_hex7(cand_pts, coarse):
+            if cand_pts is not None:
                 roi_net_pts = cand_pts
                 seed = cand_pts.copy()
 
@@ -857,11 +916,13 @@ class GeometricRefiner:
                 }
             inlays = best_inlays
 
-        # Add direct 3D SQPNP hypothesis from observed inlays (>=4) + center rib junction.
+        # A biased coarse hex can displace both IPPE branches. Let the independent
+        # lamp-based hypothesis support the slot gate in oblique views.
         sq_hyp = self._sqpnp_inlay_hypothesis(inlays, seed_u[6], K_use)
         cand_hyps = list(hyps)
         if sq_hyp is not None:
             cand_hyps.append(sq_hyp)
+        inlays = self._gate_inlays(inlays, cand_hyps, K_use)
 
         has_net = roi_net_pts is not None
         if len(inlays) >= 3:
@@ -882,7 +943,7 @@ class GeometricRefiner:
             anchored_img = _distort_pts(anchored_u, K_use, D_use) if has_dist else anchored_u
             edges: List[EdgeObs] = []
             refined_img = anchored_img
-            if _is_valid_hex7(anchored_img, coarse):
+            if _is_valid_hex7(anchored_img, seed):
                 raw_edges = _extract_edges_shifted(anchored_img, radius=8, sigma=5.0)
                 gate_px = max(4.5, 0.04 * span)
                 edges = self._gate_edges_against_pose(raw_edges, rvec, tvec, K_use, gate_px)
@@ -893,7 +954,7 @@ class GeometricRefiner:
                     )
                     proj2_u = _fast_project(self.geom.keypoints7_mm, rv2, tv2, K_use, D_zero)
                     proj2_img = _distort_pts(proj2_u, K_use, D_use) if has_dist else proj2_u
-                    if _is_valid_hex7(proj2_img, coarse):
+                    if _is_valid_hex7(proj2_img, seed):
                         rvec, tvec, rmse, refined_img = rv2, tv2, rmse2, proj2_img
         else:
             # Fallback when <3 inlays are visible: wide hex-edge pass + joint LM + tight 2nd pass.
@@ -911,7 +972,7 @@ class GeometricRefiner:
 
             refined_u = _fast_project(self.geom.keypoints7_mm, rvec, tvec, K_use, D_zero)
             refined_img = _distort_pts(refined_u, K_use, D_use) if has_dist else refined_u
-            if _is_valid_hex7(refined_img, coarse):
+            if _is_valid_hex7(refined_img, seed):
                 edges2 = _extract_edges_shifted(refined_img, radius=10, sigma=5.5)
                 if len(edges2) >= 3:
                     rv2, tv2, _, rmse2 = self._joint_lm(
@@ -920,8 +981,30 @@ class GeometricRefiner:
                     )
                     proj2_u = _fast_project(self.geom.keypoints7_mm, rv2, tv2, K_use, D_zero)
                     proj2_img = _distort_pts(proj2_u, K_use, D_use) if has_dist else proj2_u
-                    if _is_valid_hex7(proj2_img, coarse):
+                    if _is_valid_hex7(proj2_img, seed):
                         rvec, tvec, rmse, refined_img, edges = rv2, tv2, rmse2, proj2_img, edges2
+
+        # Reject inconsistent slots and refit without them. Account for the
+        # common radial offset before testing individual reprojection errors.
+        if inlays:
+            slots = list(inlays)
+            centers = self.geom.inlay_centers_mm[np.array(slots) - 1]
+            predicted = _fast_project(centers, rvec, tvec, K_use)
+            observed = np.array([inlays[k].uv for k in slots])
+            error = predicted - observed
+            if len(edges) >= 3 and len(slots) >= 3:
+                radial = observed - seed_u[6]
+                scale = np.median(np.sum(error * radial, axis=1) / np.maximum(1, np.sum(radial**2, axis=1)))
+                error -= np.clip(scale, -0.16, 0.16) * radial
+            extent = np.ptp(seed_u[:6], axis=0).max()
+            good = np.linalg.norm(error, axis=1) <= max(4.0, 0.055 * extent)
+            if not good.all():
+                inlays = {k: inlays[k] for k, ok in zip(slots, good) if ok}
+                rvec, tvec, _, rmse = self._joint_lm(
+                    rvec, tvec, edges, inlays, seed_u, K_use, D_zero,
+                    prior_pose=prior_pose, has_roi_net=has_net,
+                )
+                refined_img = _fast_project(self.geom.keypoints7_mm, rvec, tvec, K_use, D_use)
 
         # Final sanity gate on viewing angle & shift.
         R_final, _ = cv.Rodrigues(rvec)
@@ -930,7 +1013,7 @@ class GeometricRefiner:
             np.isfinite(refined_img).all()
             and tvec[2] > 50.0
             and front_cos > np.cos(np.deg2rad(78.0))
-            and _is_valid_hex7(refined_img, coarse)
+            and _is_valid_hex7(refined_img, seed)
         )
         if not valid:
             refined_img = seed

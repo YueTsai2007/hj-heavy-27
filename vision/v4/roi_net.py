@@ -157,13 +157,30 @@ def preprocess_roi(roi_bgr: np.ndarray) -> torch.Tensor:
     return torch.from_numpy(arr.transpose(2, 0, 1)).unsqueeze(0)
 
 
+def hud_cyan_mask(bgr: np.ndarray) -> np.ndarray:
+    """Keep saturated cyan strokes, excluding cyan-tinted white lights."""
+    b, g, r = cv.split(bgr)
+    chroma = cv.subtract(cv.min(b, g), r)
+    mask = (chroma > 55) & (g > 110) & (r < 145)
+    cyan = cv.dilate(mask.astype(np.uint8) * 255, np.ones((3, 3), np.uint8))
+    broad = cv.morphologyEx(cyan, cv.MORPH_OPEN, np.ones((7, 7), np.uint8))
+    strokes = cv.subtract(cyan, broad)
+    # HUD frames have long horizontal or vertical runs. Short highlights
+    # inside the housing are useful for both the geometry and network paths.
+    length = max(7, int(min(bgr.shape[:2]) * 0.10) | 1)
+    kernel = np.ones((1, length), np.uint8)
+    horizontal = cv.morphologyEx(strokes, cv.MORPH_OPEN, kernel)
+    vertical = cv.morphologyEx(strokes, cv.MORPH_OPEN, kernel.T)
+    return cv.bitwise_or(horizontal, vertical)
+
+
 class ROIRefinerPredictor:
     """Fast CPU/GPU inference wrapper around ROIRefinerNet."""
 
     def __init__(self, weights_path: Path = DEFAULT_ROI_WEIGHTS, device: str = "cpu"):
         self.weights_path = Path(weights_path)
         self.device = torch.device(device)
-        self.model = ROIRefinerNet().to(self.device)
+        self.model = ROIRefinerNet().to(self.device, memory_format=torch.channels_last)
         ckpt = torch.load(self.weights_path, map_location=self.device, weights_only=True)
         state = ckpt["model"] if isinstance(ckpt, dict) and "model" in ckpt else ckpt
         self.model.load_state_dict(state)
@@ -175,6 +192,7 @@ class ROIRefinerPredictor:
         image_bgr: np.ndarray,
         seed_pts: np.ndarray,
         scale_factor: float = DEFAULT_SCALE_FACTOR,
+        mask_hud: bool = False,
     ) -> dict:
         """Crop similarity-normalized ROI around seed_pts and return image-space predictions."""
         M, M_inv, side = compute_roi_transform(seed_pts, ROI_SIZE, scale_factor)
@@ -186,6 +204,10 @@ class ROIRefinerPredictor:
             flags=cv.INTER_LINEAR,
             borderMode=cv.BORDER_REPLICATE,
         )
+        if mask_hud:
+            strokes = hud_cyan_mask(roi_bgr)
+            if cv.countNonZero(strokes):
+                roi_bgr = cv.inpaint(roi_bgr, strokes, 2, cv.INPAINT_TELEA)
         inp = preprocess_roi(roi_bgr).to(self.device)
         out = self.model(inp)  # (1, 14, 48, 48)
         masks_prob = torch.sigmoid(out[:, :7]).squeeze(0).cpu().numpy()  # (7, 48, 48)
