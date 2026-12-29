@@ -1,0 +1,2 @@
+f9e empty/full [0.94206042 0.94206042] different samples 0 scan ms [4.067, 8.111]
+09d empty/full [0.99943349 0.99943349] different samples 0 scan ms [3.831, 8.574]

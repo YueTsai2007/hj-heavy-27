@@ -1,0 +1,44 @@
+f9e frames 603 valid 301 candidate 181 agreement 156
+inlay/rim scale % 5/50/95 [[-0.65  0.41]
+ [-0.15  2.45]
+ [ 0.78  7.12]]
+0.018 0 flag all/add 0 0
+0.018 0.035 flag all/add 156 102
+0.018 -0.035 flag all/add 156 102
+0.02 0 flag all/add 0 0
+0.02 0.035 flag all/add 156 102
+0.02 -0.035 flag all/add 156 102
+0.022 0 flag all/add 0 0
+0.022 0.035 flag all/add 156 102
+0.022 -0.035 flag all/add 156 102
+0.024 0 flag all/add 0 0
+0.024 0.035 flag all/add 155 101
+0.024 -0.035 flag all/add 156 102
+base ref 84 [2.508, 4.418] worst 360 still [0.102, 0.343] fast [0.229, 1.042] angle [0.126, 0.658] depth% [0.024, 0.285]
+triplet residual % [0.333, 1.6]
+instant ref 84 [2.296, 4.603] worst 360 still [0.102, 0.343] fast [0.229, 1.042] angle [0.126, 0.658] depth% [0.025, 0.705]
+triplet residual % [0.835, 1.74]
+causal ref 84 [2.359, 4.611] worst 360 still [0.102, 0.343] fast [0.229, 1.042] angle [0.126, 0.658] depth% [0.027, 0.287]
+triplet residual % [0.675, 1.675]
+09d frames 3710 valid 1471 candidate 1098 agreement 1091
+inlay/rim scale % 5/50/95 [[-0.76 -3.32]
+ [ 0.04 -1.64]
+ [ 1.    7.11]]
+0.018 0 flag all/add 9 9
+0.018 0.035 flag all/add 1086 230
+0.018 -0.035 flag all/add 1083 226
+0.02 0 flag all/add 3 3
+0.02 0.035 flag all/add 1082 228
+0.02 -0.035 flag all/add 1082 225
+0.022 0 flag all/add 1 1
+0.022 0.035 flag all/add 1066 218
+0.022 -0.035 flag all/add 1082 225
+0.024 0 flag all/add 0 0
+0.024 0.035 flag all/add 1041 206
+0.024 -0.035 flag all/add 1077 223
+base ref 89 [0.513, 1.823] worst 1724 still [0.058, 0.241] fast [0.254, 0.752] angle [0.191, 1.099] depth% [0.049, 0.431]
+triplet residual % [0.521, 1.176]
+instant ref 89 [0.503, 1.708] worst 1724 still [0.058, 0.241] fast [0.254, 0.752] angle [0.191, 1.099] depth% [0.073, 0.719]
+triplet residual % [0.895, 1.5]
+causal ref 89 [0.487, 1.711] worst 1724 still [0.058, 0.241] fast [0.254, 0.752] angle [0.191, 1.099] depth% [0.051, 0.441]
+triplet residual % [0.936, 1.48]
