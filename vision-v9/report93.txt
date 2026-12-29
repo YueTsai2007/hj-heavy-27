@@ -1,0 +1,8 @@
+f9e frames 603 solved 301 added ms (active) [7.978, 20.613]
+legacy track 78 pose 0 runs 9 median length 6.0 wait [20, 5, 15] review n,px 19 [0.975, 3.935] added/lost 0 0
+image track 232 pose 55 runs 10 median length 6.0 wait [8, 1, 9] review n,px 64 [2.089, 4.345] added/lost 158 4
+combined track 221 pose 55 runs 18 median length 4.0 wait [8, 1, 9] review n,px 57 [1.956, 4.13] added/lost 147 4
+09d frames 3710 solved 1471 added ms (active) [6.353, 14.939]
+legacy track 896 pose 0 runs 37 median length 6.0 wait [None, 7] review n,px 54 [0.487, 0.976] added/lost 0 0
+image track 1176 pose 858 runs 41 median length 9.0 wait [None, 2] review n,px 71 [0.531, 2.044] added/lost 283 3
+combined track 1172 pose 858 runs 44 median length 8.5 wait [None, 2] review n,px 71 [0.531, 2.044] added/lost 279 3
