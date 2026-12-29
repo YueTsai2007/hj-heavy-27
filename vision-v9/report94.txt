@@ -1,0 +1,12 @@
+f9e base
+ref 84 [2.487, 4.418] worst 360 still [0.134, 0.372] fast [0.241, 1.07] angle [0.147, 0.721] depth% [0.019, 0.285]
+m3t True used 54 pose 55 reset 3 ms [0.186, 1.084]
+ref 84 [2.508, 4.418] worst 360 still [0.102, 0.343] fast [0.229, 1.042] angle [0.123, 0.652] depth% [0.024, 0.285]
+m3t False used 0 pose 55 reset 3 ms [0.113, 0.455]
+ref 84 [2.508, 4.418] worst 360 still [0.102, 0.343] fast [0.229, 1.042] angle [0.126, 0.658] depth% [0.024, 0.285]
+09d base
+ref 89 [0.514, 1.88] worst 1724 still [0.079, 0.28] fast [0.27, 0.758] angle [0.285, 1.277] depth% [0.04, 0.748]
+m3t True used 858 pose 858 reset 9 ms [0.194, 0.845]
+ref 89 [0.513, 1.823] worst 1724 still [0.058, 0.241] fast [0.254, 0.752] angle [0.186, 1.099] depth% [0.049, 0.432]
+m3t False used 0 pose 858 reset 9 ms [0.106, 0.566]
+ref 89 [0.513, 1.823] worst 1724 still [0.058, 0.241] fast [0.254, 0.752] angle [0.191, 1.099] depth% [0.049, 0.431]
