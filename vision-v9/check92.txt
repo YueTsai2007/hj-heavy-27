@@ -1,0 +1,6 @@
+f9e paired frames 209 M3T,coarse,fine center P50/P95 [[1.599, 0.55, 0.423], [22.801, 3.234, 2.776]] over3% [26  8  8]
+f9e independent agreement on V9.1 proposals [472]
+high deviation frames [261 270 271 289 291 512 518 519 525]
+09d paired frames 1099 M3T,coarse,fine center P50/P95 [[0.687, 0.142, 0.138], [1.474, 0.612, 0.562]] over3% [24  7  7]
+09d independent agreement on V9.1 proposals [428]
+high deviation frames [1789 1790 1838 1839 1841 1842 1843]

@@ -26,3 +26,7 @@ python jitter9.py
 ## V9.1 可选圆角网格实验
 
 [说明](README91.md) · [增量包](V91.zip) · [断跟复核图](review91.jpg)。V9 仍为默认。复核时在上面三个 ZIP 后解压 V91.zip，详见 README91.md。
+
+## V9.2 中央面板短时跟踪
+
+[实验说明](README92.md) · [增量包](V92.zip)。在 V9.1 基础上解压，运行 `python check92.py` 复核。只提供二维预测与一致性检查，未放宽对位条件。
