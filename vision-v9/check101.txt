@@ -1,0 +1,8 @@
+f9e 94 {'success': 20, 'timeout': 80, 'false_ready': 0}
+f9e 101 {'success': 74, 'timeout': 26, 'false_ready': 0}
+stress pre/post [126   0   0   0   0   3   0] [126   0   0   0   0   0   0] fail frames []
+survivors not in old pool 0
+09d 94 {'success': 73, 'timeout': 27, 'false_ready': 0}
+09d 101 {'success': 91, 'timeout': 9, 'false_ready': 0}
+stress pre/post [240   0   8   1   0   8   0] [240   0   0   0   0   1   0] fail frames [1661]
+survivors not in old pool 0

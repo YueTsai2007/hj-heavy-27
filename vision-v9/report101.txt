@@ -1,0 +1,14 @@
+f9e baseline/new 55 181 added by reliable count [ 0  0  0 21 24 42 39]
+edge ms [3.863, 11.747] accepted fit ms [0.261, 0.979]
+ref 84 [2.508, 4.418] worst 360 still [0.102, 0.343] fast [0.229, 1.042] angle [0.126, 0.658] depth% [0.024, 0.285]
+ref 84 [2.508, 4.418] worst 360 still [0.102, 0.343] fast [0.229, 1.042] angle [0.126, 0.658] depth% [0.024, 0.285]
+wait [20, None, 17] runs 6 length median/max 4.0 24
+wait [14, 3, 11] runs 22 length median/max 2.0 63
+added reviews 34 worst [[395, np.float64(5.590250983251512), np.float64(5.590250983251512)], [460, np.float64(4.394296445150527), np.float64(4.394296445150527)], [480, np.float64(4.3242397941850355), np.float64(4.3242397941850355)]]
+09d baseline/new 858 1098 added by reliable count [  0   0   0   0   4 169  67]
+edge ms [1.835, 5.586] accepted fit ms [0.324, 4.058]
+ref 89 [0.513, 1.823] worst 1724 still [0.058, 0.241] fast [0.254, 0.752] angle [0.191, 1.099] depth% [0.049, 0.431]
+ref 89 [0.513, 1.823] worst 1724 still [0.058, 0.241] fast [0.254, 0.752] angle [0.191, 1.099] depth% [0.049, 0.431]
+wait [None, 7] runs 37 length median/max 8.0 99
+wait [None, 3] runs 50 length median/max 6.0 184
+added reviews 12 worst [[1724, np.float64(9.157217232451794), np.float64(9.157217232451794)], [1628, np.float64(6.452677880803951), np.float64(6.452677880803951)], [1676, np.float64(1.9633454613489838), np.float64(1.9633454613489838)]]
