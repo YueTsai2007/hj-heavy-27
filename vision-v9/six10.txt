@@ -1,0 +1,8 @@
+geometryBase [1000, 0, 0] all frames/mm/mm/deg p50,p95 [[35.    4.11  1.09  0.19]
+ [53.    9.98  3.69  0.6 ]]
+geometryGuard [1000, 0, 0] all frames/mm/mm/deg p50,p95 [[45.    4.71  0.35  0.12]
+ [57.   12.09  1.08  0.33]]
+imageBase [0, 0, 100] all frames/mm/mm/deg p50,p95 [[100.    11.25   1.23   0.77]
+ [100.    20.88  12.56   1.96]]
+imageGuard [0, 0, 100] all frames/mm/mm/deg p50,p95 [[100.    11.24   1.27   0.91]
+ [100.    18.45   2.44   1.34]]

@@ -1,0 +1,12 @@
+focalNoGuard 1000 {'success': 686, 'false_ready': 314, 'timeout': 0}
+focalStress 1000 {'success': 0, 'false_ready': 0, 'timeout': 1000}
+f9ewindow 100 {'success': 3, 'false_ready': 0, 'timeout': 97}
+f9ecoarse 100 {'success': 20, 'false_ready': 0, 'timeout': 80}
+f9estrict 100 {'success': 3, 'false_ready': 0, 'timeout': 97}
+f9elegacy 100 {'success': 3, 'false_ready': 0, 'timeout': 97}
+f9ebearing 100 {'success': 88, 'false_ready': 0, 'timeout': 12}
+09dwindow 100 {'success': 67, 'false_ready': 0, 'timeout': 33}
+09dcoarse 100 {'success': 73, 'false_ready': 0, 'timeout': 27}
+09dstrict 100 {'success': 63, 'false_ready': 0, 'timeout': 37}
+09dlegacy 100 {'success': 69, 'false_ready': 0, 'timeout': 31}
+09dbearing 100 {'success': 92, 'false_ready': 0, 'timeout': 8}
