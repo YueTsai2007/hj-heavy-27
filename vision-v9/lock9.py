@@ -1,10 +1,13 @@
 """Keep camera bearing fixed. Filter local rotation and relative scale residuals."""
 from engine8 import *
+import os
+variant=os.environ.get("M3T_VARIANT","9")
+if variant not in ("9","91"):raise ValueError(variant)
 for k in ['f9e','09d']:
- camera(k);install(extent());a=read(k,'8final.csv.gz');b=read(k,'9fit.csv.gz')
+ camera(k);install(extent());a=read(k,'8final.csv.gz');b=read(k,variant+'fit.csv.gz')
  flow={int(r[0]):r[5:].reshape(2,3) for r in read(k,"67-local.csv.gz")}
  prev=None
- with gzip.open(k+'9lock.csv.gz','wt') as f:
+ with gzip.open(k+variant+'lock.csv.gz','wt') as f:
   w=csv.writer(f);w.writerow('frame,valid,delta_deg,depth_ratio,rx,ry,rz,tx,ty,tz'.split(','))
   for i,(r,t) in enumerate(zip(a,b)):
    z=r[4:10];y=t[4:10]

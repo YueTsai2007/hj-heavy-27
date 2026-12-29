@@ -1,9 +1,12 @@
 """Near-view auxiliary fit. Primary 8.1 pose and confidence are never overwritten."""
 from apply81 import *
+import os
+variant=os.environ.get("M3T_VARIANT","9")
+if variant not in ("9","91"):raise ValueError(variant)
 import time
 def blend(k):
  camera(k);install(extent());cv.setNumThreads(1)
- modes=[{int(r[0]):r for r in read(k,'9'+s+'.csv.gz')} for s in ('single','prior')]
+ modes=[{int(r[0]):r for r in read(k,variant+s+'.csv.gz')} for s in ('single','prior')]
  a=read(k,'8final.csv.gz');v=cv.VideoCapture(source(k))
  tags=list(csv.DictReader(gzip.open(k+'81final.csv.gz','rt')))
  out=[];cost=[]
@@ -35,7 +38,7 @@ def blend(k):
     cost.append(elapsed)
   else:label='missing'
   out.append([i,tag,label,elapsed,*y])
- with gzip.open(k+'9fit.csv.gz','wt') as f:
+ with gzip.open(k+variant+'fit.csv.gz','wt') as f:
   w=csv.writer(f);w.writerow('frame,state,fit,ms,rx,ry,rz,tx,ty,tz'.split(','));w.writerows(out)
  print(k,'ms',np.percentile(cost,[50,95]) if cost else 'inactive')
 if __name__=='__main__':

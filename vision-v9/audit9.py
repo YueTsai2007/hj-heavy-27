@@ -1,10 +1,13 @@
 from engine8 import *
+import os
+variant=os.environ.get("M3T_VARIANT","9")
+if variant not in ("9","91"):raise ValueError(variant)
 from collections import Counter
 for k in ['f9e','09d']:
  camera(k);install(extent())
  a=read(k,'8final.csv.gz');b=read(k,sys.argv[1]+'.csv.gz')
  assert np.array_equal(np.isfinite(a[:,4]),np.isfinite(b[:,4]))
- tags=list(csv.DictReader(gzip.open(k+'9fit.csv.gz','rt')))
+ tags=list(csv.DictReader(gzip.open(k+variant+'fit.csv.gz','rt')))
  print(k,Counter(t['fit'] for t in tags))
  q,p=[np.array([m.project(r[4:10]) for r in d]) for d in (a,b)]
  labels=[]
