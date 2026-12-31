@@ -1,0 +1,5 @@
+numpy
+opencv-python
+moderngl==5.13.0
+ultralytics==8.4.234
+Pillow
